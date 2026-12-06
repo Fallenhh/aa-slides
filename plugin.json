@@ -1,8 +1,8 @@
 {
   "name": "aa-slides",
   "displayName": "Slides",
-  "version": "0.3.0",
-  "description": "Generate and present 16:9 slide decks inside Antigravity under 5 immutable presentation philosophies (Claude Editorial, SGLang Systems Keynote, Apple Keynote, Swiss Pyramid, Karpathy Whiteboard) with inline SVG schematics and pluggable export/publish adapters.",
+  "version": "0.4.0",
+  "description": "Generate, present, and export 16:9 slide decks inside Antigravity under 5 immutable presentation philosophies with 3-layer philosophy-native motion, declarative SVG charts, inline schematics, Presenter View, and pluggable exporters (HTML, PDF, PNG + Overview, Editable PPTX, and auto-detected Agent Artifacts).",
   "logo": "assets/logo.svg",
   "author": {
     "name": "Fallenhh",

@@ -1,13 +1,14 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { DeckRecord, PublicationRecord, PublisherInfo } from "../schema.js";
+import { defaultDownloadsDeckDir } from "./chrome.js";
 import type { PublishOptions, SlidePublisher } from "./types.js";
 
 /**
  * Built-in, zero-dependency publisher that writes a self-contained HTML presentation
- * to local disk. Always available regardless of whether any remote host is configured.
+ * to local disk. Defaults to ~/Downloads/aa-slides/<deck-id>/<deck-id>.html.
  */
-export function createLocalHtmlPublisher(defaultExportsDir: string): SlidePublisher {
+export function createLocalHtmlPublisher(): SlidePublisher {
   return {
     id: "local-html",
     name: "Local HTML Export",
@@ -17,7 +18,7 @@ export function createLocalHtmlPublisher(defaultExportsDir: string): SlidePublis
       return {
         id: "local-html",
         name: "Local HTML Export",
-        shortLabel: "Export HTML",
+        shortLabel: "HTML",
         kind: "local",
         available: true,
       };
@@ -32,9 +33,12 @@ export function createLocalHtmlPublisher(defaultExportsDir: string): SlidePublis
       let targetPath: string;
       if (options?.outputPath?.trim()) {
         const raw = path.resolve(options.outputPath.trim());
-        targetPath = raw.endsWith(".html") || raw.endsWith(".htm") ? raw : path.join(raw, `${deck.id}.html`);
+        targetPath =
+          raw.endsWith(".html") || raw.endsWith(".htm")
+            ? raw
+            : path.join(raw, `${deck.id}.html`);
       } else {
-        targetPath = path.join(defaultExportsDir, `${deck.id}.html`);
+        targetPath = path.join(defaultDownloadsDeckDir(deck.id), `${deck.id}.html`);
       }
 
       await fs.mkdir(path.dirname(targetPath), { recursive: true });
@@ -42,7 +46,7 @@ export function createLocalHtmlPublisher(defaultExportsDir: string): SlidePublis
 
       return {
         provider: "local-html",
-        label: "Local HTML",
+        label: "HTML",
         id: path.basename(targetPath),
         filePath: targetPath,
         visibility: "local",

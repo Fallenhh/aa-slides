@@ -32,6 +32,16 @@ export const SLIDE_LAYOUTS = [
 
 export type SlideLayout = (typeof SLIDE_LAYOUTS)[number];
 
+export const CHART_TYPES = [
+  "bar",
+  "stacked-bar",
+  "horizontal-bar",
+  "line",
+  "pareto",
+] as const;
+
+export type ChartType = (typeof CHART_TYPES)[number];
+
 export interface PhilosophyMeta {
   id: PhilosophyId;
   name: string;
@@ -94,6 +104,68 @@ export function normalizePhilosophy(raw?: string | null): PhilosophyId {
   return "claude-editorial";
 }
 
+export const ChartPointSchema = z.object({
+  x: z.number().describe("Numeric X coordinate (for line / pareto charts)"),
+  y: z.number().describe("Numeric Y coordinate"),
+});
+
+export const ChartSeriesSchema = z.object({
+  name: z.string().describe("Series label for legend"),
+  values: z
+    .array(z.number())
+    .optional()
+    .describe("Numeric values aligned with categories (bar / stacked-bar / horizontal-bar / categorical line)"),
+  points: z
+    .array(ChartPointSchema)
+    .optional()
+    .describe("Numeric (x, y) coordinates (pareto / continuous line)"),
+  accent: z
+    .boolean()
+    .optional()
+    .describe("Highlight this series with the philosophy's primary semantic accent"),
+  dashed: z.boolean().optional().describe("Render line series as dashed"),
+});
+
+export const ChartAnnotationSchema = z.object({
+  label: z.string().describe("Primary callout label, e.g. '6× improvement' or 'v1.0 launch'"),
+  sublabel: z.string().optional().describe("Optional smaller annotation line"),
+  categoryIndex: z
+    .number()
+    .int()
+    .min(0)
+    .optional()
+    .describe("0-based category index for bar / stacked-bar milestone marker"),
+  x: z.number().optional().describe("Target X coordinate (for pareto / line)"),
+  y: z.number().optional().describe("Target Y coordinate (for pareto / line)"),
+  fromX: z.number().optional().describe("Optional start X for dashed jump arrow"),
+  fromY: z.number().optional().describe("Optional start Y for dashed jump arrow"),
+});
+
+export const ChartSpecSchema = z.object({
+  type: z
+    .enum(CHART_TYPES)
+    .describe("Chart type: bar | stacked-bar | horizontal-bar | line | pareto"),
+  title: z.string().optional().describe("Optional small chart caption above plot area"),
+  xLabel: z.string().optional().describe("X-axis label"),
+  yLabel: z.string().optional().describe("Y-axis label"),
+  yUnit: z.string().optional().describe("Short suffix for values, e.g. '%', 'ms', 'k', '×'"),
+  categories: z
+    .array(z.string())
+    .optional()
+    .describe("Category labels for bar, stacked-bar, horizontal-bar, or categorical line"),
+  series: z.array(ChartSeriesSchema).min(1).describe("1 to 4 data series"),
+  annotations: z
+    .array(ChartAnnotationSchema)
+    .optional()
+    .describe("Optional callout badges or dashed speedup jump arrows"),
+  showValues: z
+    .boolean()
+    .optional()
+    .describe("Render inline data value labels on bars/points"),
+});
+
+export type ChartSpec = z.infer<typeof ChartSpecSchema>;
+
 export const SlideColumnSchema = z.object({
   kicker: z.string().optional().describe("Small uppercase micro-label (e.g. ISSUE / FIX / STEP 1)"),
   heading: z.string().optional().describe("Column title or hero figure"),
@@ -108,6 +180,13 @@ export const SlideColumnSchema = z.object({
     )
     .optional()
     .describe("Structured labeled blocks (ideal for incident postmortems / trade-offs)"),
+  step: z
+    .number()
+    .int()
+    .min(1)
+    .max(12)
+    .optional()
+    .describe("Optional 1-based progressive reveal step (shown when interactive step reaches N)"),
 });
 
 export const SlideMetricSchema = z.object({
@@ -115,6 +194,13 @@ export const SlideMetricSchema = z.object({
   value: z.string().describe("Primary figure, e.g. '6×', '95.3%', '217'"),
   label: z.string().describe("Short metric label"),
   detail: z.string().optional().describe("Brief benchmark or supporting context"),
+  step: z
+    .number()
+    .int()
+    .min(1)
+    .max(12)
+    .optional()
+    .describe("Optional 1-based progressive reveal step"),
 });
 
 export const SlideTileSchema = z.object({
@@ -134,12 +220,26 @@ export const SlideTileSchema = z.object({
     .boolean()
     .optional()
     .describe("Highlight this tile with the philosophy's semantic accent"),
+  step: z
+    .number()
+    .int()
+    .min(1)
+    .max(12)
+    .optional()
+    .describe("Optional 1-based progressive reveal step (great for SGLang/Apple progressive Bento reveals)"),
 });
 
 export const SlideMilestoneSchema = z.object({
   date: z.string().describe("Milestone date or phase, e.g. 'APR 2026' or 'PHASE 1'"),
   title: z.string().describe("Short milestone title"),
   detail: z.string().optional().describe("1-line concise description"),
+  step: z
+    .number()
+    .int()
+    .min(1)
+    .max(12)
+    .optional()
+    .describe("Optional 1-based progressive reveal step"),
 });
 
 export const SlideBookendSchema = z.object({
@@ -187,6 +287,10 @@ export const SlideInputSchema = z.object({
     .array(z.string())
     .optional()
     .describe("Concise bullet points (avoid in apple-keynote and systems-keynote unless essential)"),
+  stepBullets: z
+    .boolean()
+    .optional()
+    .describe("If true, reveal bullets progressively (item 1 at step 0, item 2 at step 1, ...)"),
   columns: z
     .array(SlideColumnSchema)
     .optional()
@@ -204,12 +308,15 @@ export const SlideInputSchema = z.object({
   metrics: z
     .array(SlideMetricSchema)
     .optional()
-    .describe("2-4 KPI metrics for 'metrics' layout (pairs with optional left-hand svg chart)"),
+    .describe("2-4 KPI metrics for 'metrics' layout (pairs with optional left-hand chart or svg)"),
+  chart: ChartSpecSchema.optional().describe(
+    "Declarative data chart (bar | stacked-bar | horizontal-bar | line | pareto) auto-rendered as philosophy-styled SVG. Works inside diagram, blueprint, metrics, and two-column layouts.",
+  ),
   svg: z
     .string()
     .optional()
     .describe(
-      "Clean, self-contained inline <svg viewBox='...'> architectural schematic, flow diagram, or data chart. Must use zero scripts/external assets and adhere to the locked philosophy's color palette.",
+      "Clean, self-contained inline <svg viewBox='...'> architectural schematic or diagram. Add class='sl-flow' on paths for subtle data-flow motion (systems-keynote / karpathy-whiteboard) or data-step='1' on <g> groups for progressive reveals.",
     ),
   code: z.string().optional().describe("Focused code/CLI snippet for 'code' layout"),
   codeLanguage: z.string().optional().describe("Language label for 'code' layout"),
@@ -233,7 +340,15 @@ export interface Slide extends Omit<SlideInput, "id" | "layout"> {
   layout: SlideLayout;
 }
 
-/** Provider-agnostic publication record (supports remote hosts and local file exports). */
+export interface DeckWarning {
+  slideIndex: number;
+  slideTitle: string;
+  severity: "warn" | "info";
+  rule: string;
+  message: string;
+}
+
+/** Provider-agnostic publication/export record. */
 export interface PublicationRecord {
   provider: string;
   label: string;
@@ -241,12 +356,13 @@ export interface PublicationRecord {
   slug?: string;
   url?: string;
   filePath?: string;
+  files?: string[];
   visibility?: "unlisted" | "published" | "local";
   publishedAt: string;
   meta?: Record<string, unknown>;
 }
 
-/** Runtime-probed metadata about an available publisher adapter. */
+/** Runtime-probed metadata about an available publisher/exporter adapter. */
 export interface PublisherInfo {
   id: string;
   name: string;
@@ -267,7 +383,6 @@ export interface DeckRecord {
   slides: Slide[];
   createdAt: string;
   updatedAt: string;
-  /** Map of publisher adapter ID -> latest publication record. */
   publications: Record<string, PublicationRecord>;
 }
 
@@ -285,6 +400,7 @@ export interface ViewerPayload {
   decks: DeckSummary[];
   publishers: PublisherInfo[];
   initialSlide: number;
+  warnings?: DeckWarning[];
   message?: string;
 }
 

@@ -1,3 +1,5 @@
+import type { z } from "zod";
+import { renderChartSvg } from "./charts.js";
 import {
   type DeckRecord,
   PHILOSOPHIES,
@@ -5,7 +7,6 @@ import {
   type Slide,
   type SlideColumnSchema,
 } from "./schema.js";
-import type { z } from "zod";
 
 export const SLIDE_WIDTH = 960;
 export const SLIDE_HEIGHT = 540;
@@ -41,7 +42,8 @@ export function renderInline(raw: string): string {
 
 /**
  * Sanitizes an inline <svg> diagram so it is safe under strict CSP
- * (strips scripts, foreignObject, event handlers, external references).
+ * (strips scripts, foreignObject, event handlers, external references)
+ * while preserving data-step and sl-flow attributes.
  */
 export function sanitizeSvg(raw?: string): string {
   if (!raw) return "";
@@ -51,20 +53,16 @@ export function sanitizeSvg(raw?: string): string {
   if (start === -1 || end === -1 || end <= start) return "";
 
   let svg = trimmed.slice(start, end + 6);
-  // Strip dangerous elements completely
   svg = svg.replace(
     /<\s*(script|foreignObject|iframe|object|embed|link|meta|style)[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi,
     "",
   );
   svg = svg.replace(/<\s*(script|foreignObject|iframe|object|embed|link|meta)[^>]*\/?\s*>/gi, "");
-  // Strip event handler attributes (on*)
   svg = svg.replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "");
-  // Strip javascript: or external http(s) href / xlink:href attributes
   svg = svg.replace(
     /\s+(?:xlink:)?href\s*=\s*(?:"(?:javascript:|https?:|\/\/)[^"]*"|'(?:javascript:|https?:|\/\/)[^']*')/gi,
     "",
   );
-  // Ensure SVG fills its container cleanly via viewBox scaling
   svg = svg.replace(/<svg\b([^>]*)>/i, (_match, attrs: string) => {
     let cleaned = attrs
       .replace(/\s+width\s*=\s*(?:"[^"]*"|'[^']*')/gi, "")
@@ -77,18 +75,63 @@ export function sanitizeSvg(raw?: string): string {
   return svg;
 }
 
+/**
+ * Resolves a slide's primary visual SVG (declarative chart takes precedence if both exist).
+ */
+export function resolveSlideVisualSvg(
+  slide: Slide,
+  philosophy: PhilosophyId,
+  chartWidth = 640,
+  chartHeight = 310,
+): string {
+  if (slide.chart) {
+    return renderChartSvg(slide.chart, philosophy, chartWidth, chartHeight);
+  }
+  return sanitizeSvg(slide.svg);
+}
+
+/**
+ * Returns the highest 1-based interactive reveal step present on this slide (0 if none).
+ */
+export function getSlideMaxStep(slide: Slide): number {
+  let max = 0;
+  const check = (n?: number) => {
+    if (typeof n === "number" && Number.isFinite(n) && n > max) {
+      max = Math.floor(n);
+    }
+  };
+  for (const c of slide.columns || []) check(c.step);
+  for (const t of slide.tiles || []) check(t.step);
+  for (const m of slide.metrics || []) check(m.step);
+  for (const ms of slide.milestones || []) check(ms.step);
+  if (slide.heroMetric) check(slide.heroMetric.step);
+  if (slide.stepBullets && slide.bullets && slide.bullets.length > 1) {
+    check(slide.bullets.length - 1);
+  }
+  if (slide.svg) {
+    for (const m of slide.svg.matchAll(/data-step\s*=\s*["'](\d+)["']/gi)) {
+      check(Number(m[1]));
+    }
+  }
+  return max;
+}
+
+function stepAttr(step?: number): string {
+  return typeof step === "number" && step >= 1 ? ` data-step="${Math.floor(step)}"` : "";
+}
+
 function padNum(n: number): string {
   return n < 10 ? `0${n}` : String(n);
 }
 
-function renderBulletsList(items: string[], compact = false): string {
+function renderBulletsList(items: string[], compact = false, stepReveal = false): string {
   if (!items.length) return "";
   const cls = compact ? "sl-bullets sl-bullets--compact" : "sl-bullets";
   return `<ul class="${cls}">${items
-    .map(
-      (item) =>
-        `<li><span class="sl-bullet-dot" aria-hidden="true"></span><span>${renderInline(item)}</span></li>`,
-    )
+    .map((item, idx) => {
+      const attr = stepReveal && idx > 0 ? ` data-step="${idx}"` : "";
+      return `<li${attr}><span class="sl-bullet-dot" aria-hidden="true"></span><span>${renderInline(item)}</span></li>`;
+    })
     .join("")}</ul>`;
 }
 
@@ -145,6 +188,7 @@ function renderTakeaway(slide: Slide): string {
 }
 
 function renderSlideBody(slide: Slide, index: number, deck: DeckRecord): string {
+  const phil = deck.philosophy;
   switch (slide.layout) {
     case "cover": {
       const eyebrow = slide.eyebrow
@@ -154,7 +198,7 @@ function renderSlideBody(slide: Slide, index: number, deck: DeckRecord): string 
       const author = slide.author || deck.author;
       const date = slide.date || deck.createdAt.slice(0, 10);
       const metaParts = [author, date].filter(Boolean);
-      const svg = sanitizeSvg(slide.svg);
+      const svg = resolveSlideVisualSvg(slide, phil, 420, 310);
       return `
         <div class="sl-cover ${svg ? "sl-cover--with-visual" : ""}">
           <div class="sl-cover-copy">
@@ -215,12 +259,12 @@ function renderSlideBody(slide: Slide, index: number, deck: DeckRecord): string 
       const heroVal = slide.heroMetric?.value;
       const heroLabel = slide.heroMetric?.label;
       const sub = slide.subtitle || slide.lead || slide.quote;
-      const svg = sanitizeSvg(slide.svg);
+      const svg = resolveSlideVisualSvg(slide, phil, 640, 200);
       return `
         <div class="sl-billboard">
           ${slide.eyebrow ? `<div class="sl-eyebrow">${escapeHtml(slide.eyebrow)}</div>` : ""}
-          ${heroVal ? `<div class="sl-billboard-stat">${escapeHtml(heroVal)}</div>` : ""}
-          ${heroLabel ? `<div class="sl-billboard-label">${renderInline(heroLabel)}</div>` : ""}
+          ${heroVal ? `<div class="sl-billboard-stat"${stepAttr(slide.heroMetric?.step)}>${escapeHtml(heroVal)}</div>` : ""}
+          ${heroLabel ? `<div class="sl-billboard-label"${stepAttr(slide.heroMetric?.step)}>${renderInline(heroLabel)}</div>` : ""}
           <h1 class="sl-billboard-title">${renderInline(slide.title)}</h1>
           ${sub ? `<p class="sl-billboard-sub">${renderInline(sub)}</p>` : ""}
           ${svg ? `<div class="sl-billboard-svg">${svg}</div>` : ""}
@@ -236,7 +280,7 @@ function renderSlideBody(slide: Slide, index: number, deck: DeckRecord): string 
           ${cols
             .map(
               (col, i) => `
-              <div class="sl-pillar">
+              <div class="sl-pillar"${stepAttr(col.step)}>
                 <div class="sl-pillar-kicker">${escapeHtml(col.kicker || padNum(i + 1))}</div>
                 ${col.heading ? `<h3 class="sl-pillar-heading">${renderInline(col.heading)}</h3>` : ""}
                 ${col.body ? `<p class="sl-pillar-body">${renderInline(col.body)}</p>` : ""}
@@ -265,7 +309,7 @@ function renderSlideBody(slide: Slide, index: number, deck: DeckRecord): string 
                     .join("")}</div>`
                 : "";
               return `
-                <div class="sl-bento-tile ${spanCls} ${accentCls}">
+                <div class="sl-bento-tile ${spanCls} ${accentCls}"${stepAttr(t.step)}>
                   ${t.badge ? `<div class="sl-tile-badge">${escapeHtml(t.badge)}</div>` : ""}
                   ${t.value ? `<div class="sl-tile-value">${escapeHtml(t.value)}</div>` : ""}
                   <h3 class="sl-tile-title">${renderInline(t.title)}</h3>
@@ -288,7 +332,7 @@ function renderSlideBody(slide: Slide, index: number, deck: DeckRecord): string 
         subtitle: slide.lead,
         badge: slide.partner,
       };
-      const posterSvg = sanitizeSvg(slide.svg);
+      const posterSvg = resolveSlideVisualSvg(slide, phil, 320, 120);
       return `
         <div class="sl-bento-poster">
           <div class="sl-bp-left">
@@ -300,7 +344,7 @@ function renderSlideBody(slide: Slide, index: number, deck: DeckRecord): string 
                       .join("")}</div>`
                   : "";
                 return `
-                  <div class="sl-bp-tile">
+                  <div class="sl-bp-tile"${stepAttr(t.step)}>
                     <div class="sl-bp-tile-head">
                       <span class="sl-bp-tile-title">${renderInline(t.title)}</span>
                       ${t.badge ? `<span class="sl-tile-badge">${escapeHtml(t.badge)}</span>` : ""}
@@ -324,7 +368,7 @@ function renderSlideBody(slide: Slide, index: number, deck: DeckRecord): string 
     }
 
     case "blueprint": {
-      const svg = sanitizeSvg(slide.svg);
+      const svg = resolveSlideVisualSvg(slide, phil, 640, 310);
       const hm = slide.heroMetric || slide.metrics?.[0];
       const hasCols = Boolean(!svg && slide.columns?.length);
       return `
@@ -337,16 +381,19 @@ function renderSlideBody(slide: Slide, index: number, deck: DeckRecord): string 
                 : hasCols
                   ? `<div class="sl-bp-fallback-cols">${slide.columns!
                       .slice(0, 2)
-                      .map((c) => `<div class="sl-bp-fallback-col">${renderColumnInner(c, true)}</div>`)
+                      .map(
+                        (c) =>
+                          `<div class="sl-bp-fallback-col"${stepAttr(c.step)}>${renderColumnInner(c, true)}</div>`,
+                      )
                       .join("")}</div>`
                   : slide.bullets?.length
-                    ? renderBulletsList(slide.bullets, true)
+                    ? renderBulletsList(slide.bullets, true, Boolean(slide.stepBullets))
                     : ""
             }
           </div>
           ${
             hm
-              ? `<aside class="sl-blueprint-metric">
+              ? `<aside class="sl-blueprint-metric"${stepAttr(hm.step)}>
                   <div class="sl-hero-value">${escapeHtml(hm.value)}</div>
                   <div class="sl-hero-label">${renderInline(hm.label)}</div>
                   ${hm.detail ? `<div class="sl-hero-detail">${renderInline(hm.detail)}</div>` : ""}
@@ -386,7 +433,7 @@ function renderSlideBody(slide: Slide, index: number, deck: DeckRecord): string 
                 .map((m, idx) => {
                   const pos = idx % 2 === 0 ? "top" : "bottom";
                   return `
-                    <div class="sl-tl-node sl-tl-node--${pos}">
+                    <div class="sl-tl-node sl-tl-node--${pos}"${stepAttr(m.step)}>
                       <div class="sl-tl-card">
                         <div class="sl-tl-date">${escapeHtml(m.date)}</div>
                         <div class="sl-tl-title">${renderInline(m.title)}</div>
@@ -413,8 +460,8 @@ function renderSlideBody(slide: Slide, index: number, deck: DeckRecord): string 
     }
 
     case "diagram": {
-      const svg = sanitizeSvg(slide.svg);
       const hasSide = Boolean(slide.bullets?.length || slide.metrics?.length);
+      const svg = resolveSlideVisualSvg(slide, phil, hasSide ? 560 : 840, 320);
       return `
         ${renderSlideHeader(slide, true)}
         <div class="sl-diagram-body ${hasSide ? "sl-diagram-body--split" : ""}">
@@ -430,7 +477,7 @@ function renderSlideBody(slide: Slide, index: number, deck: DeckRecord): string 
                           .slice(0, 4)
                           .map(
                             (m) => `
-                            <div class="sl-side-metric">
+                            <div class="sl-side-metric"${stepAttr(m.step)}>
                               ${m.index ? `<div class="sl-metric-idx">${escapeHtml(m.index)}</div>` : ""}
                               <div class="sl-metric-value sl-metric-value--sm">${escapeHtml(m.value)}</div>
                               <div class="sl-metric-label">${renderInline(m.label)}</div>
@@ -441,7 +488,7 @@ function renderSlideBody(slide: Slide, index: number, deck: DeckRecord): string 
                           .join("")}</div>`
                       : ""
                   }
-                  ${slide.bullets?.length ? renderBulletsList(slide.bullets, true) : ""}
+                  ${slide.bullets?.length ? renderBulletsList(slide.bullets, true, Boolean(slide.stepBullets)) : ""}
                 </aside>`
               : ""
           }
@@ -466,7 +513,7 @@ function renderSlideBody(slide: Slide, index: number, deck: DeckRecord): string 
           ${tiles
             .map(
               (t) => `
-              <div class="sl-mod-card ${t.accent ? "sl-mod-card--accent" : ""}">
+              <div class="sl-mod-card ${t.accent ? "sl-mod-card--accent" : ""}"${stepAttr(t.step)}>
                 ${t.badge ? `<div class="sl-tile-badge">${escapeHtml(t.badge)}</div>` : ""}
                 ${t.value ? `<div class="sl-tile-value">${escapeHtml(t.value)}</div>` : ""}
                 <h3 class="sl-tile-title">${renderInline(t.title)}</h3>
@@ -489,11 +536,16 @@ function renderSlideBody(slide: Slide, index: number, deck: DeckRecord): string 
 
     case "two-column": {
       const cols = (slide.columns || []).slice(0, 2);
-      const svg = sanitizeSvg(slide.svg);
+      const svg = resolveSlideVisualSvg(slide, phil, 420, 300);
       return `
         ${renderSlideHeader(slide, true)}
         <div class="sl-two-col">
-          ${cols.map((col) => `<div class="sl-col-card">${renderColumnInner(col, true)}</div>`).join("")}
+          ${cols
+            .map(
+              (col) =>
+                `<div class="sl-col-card"${stepAttr(col.step)}>${renderColumnInner(col, true)}</div>`,
+            )
+            .join("")}
           ${cols.length === 1 && svg ? `<div class="sl-col-card sl-col-card--svg"><div class="sl-svg-wrap">${svg}</div></div>` : ""}
         </div>
         ${renderTakeaway(slide)}
@@ -502,9 +554,8 @@ function renderSlideBody(slide: Slide, index: number, deck: DeckRecord): string 
 
     case "metrics": {
       const metrics = (slide.metrics || []).slice(0, 4);
-      const svg = sanitizeSvg(slide.svg);
+      const svg = resolveSlideVisualSvg(slide, phil, 460, 310);
       if (svg) {
-        // SGLang Slide 15 style: chart on left + 2x2 numbered KPI grid on right
         return `
           ${renderSlideHeader(slide, true)}
           <div class="sl-metrics-split">
@@ -513,7 +564,7 @@ function renderSlideBody(slide: Slide, index: number, deck: DeckRecord): string 
               ${metrics
                 .map(
                   (m) => `
-                  <div class="sl-quad-item">
+                  <div class="sl-quad-item"${stepAttr(m.step)}>
                     ${m.index ? `<div class="sl-metric-idx">${escapeHtml(m.index)}</div>` : ""}
                     <div class="sl-metric-value">${escapeHtml(m.value)}</div>
                     <div class="sl-metric-label">${renderInline(m.label)}</div>
@@ -539,7 +590,7 @@ function renderSlideBody(slide: Slide, index: number, deck: DeckRecord): string 
           ${metrics
             .map(
               (m) => `
-              <div class="sl-metric-card">
+              <div class="sl-metric-card"${stepAttr(m.step)}>
                 ${m.index ? `<div class="sl-metric-idx">${escapeHtml(m.index)}</div>` : ""}
                 <div class="sl-metric-value">${escapeHtml(m.value)}</div>
                 <div class="sl-metric-label">${renderInline(m.label)}</div>
@@ -549,7 +600,7 @@ function renderSlideBody(slide: Slide, index: number, deck: DeckRecord): string 
             )
             .join("")}
         </div>
-        ${slide.bullets?.length ? renderBulletsList(slide.bullets, true) : ""}
+        ${slide.bullets?.length ? renderBulletsList(slide.bullets, true, Boolean(slide.stepBullets)) : ""}
         ${renderTakeaway(slide)}
       `;
     }
@@ -571,7 +622,7 @@ function renderSlideBody(slide: Slide, index: number, deck: DeckRecord): string 
             hasSideNotes
               ? `<div class="sl-code-aside">
                   ${slide.codeCaption ? `<p class="sl-col-body">${renderInline(slide.codeCaption)}</p>` : ""}
-                  ${slide.bullets?.length ? renderBulletsList(slide.bullets, true) : ""}
+                  ${slide.bullets?.length ? renderBulletsList(slide.bullets, true, Boolean(slide.stepBullets)) : ""}
                 </div>`
               : ""
           }
@@ -633,7 +684,7 @@ function renderSlideBody(slide: Slide, index: number, deck: DeckRecord): string 
       return `
         ${renderSlideHeader(slide)}
         <div class="sl-content-body">
-          ${slide.bullets?.length ? renderBulletsList(slide.bullets) : ""}
+          ${slide.bullets?.length ? renderBulletsList(slide.bullets, false, Boolean(slide.stepBullets)) : ""}
         </div>
         ${renderTakeaway(slide)}
       `;
@@ -676,9 +727,8 @@ export function renderSlideInnerHtml(
 }
 
 /**
- * Shared CSS for the 960x540 logical slide canvas across all 5 distinct slide philosophies.
- * Each philosophy shapes spatial geometry, visual surfaces, header rules, and typography —
- * not just colors.
+ * Shared CSS for the 960x540 logical slide canvas across all 5 distinct slide philosophies,
+ * including 3-layer Philosophy-Native motion (slide transitions, in-slide steps, ambient SVG flow).
  */
 export const SLIDE_CANVAS_CSS = `
 .sl-canvas {
@@ -698,7 +748,75 @@ export const SLIDE_CANVAS_CSS = `
 }
 
 /* =========================================================================
-   1. CLAUDE EDITORIAL — Dark sandwich bookends, warm ivory body, zero AI slop
+   3-LAYER PHILOSOPHY-NATIVE MOTION (Disabled when data-static="1" or reduced-motion)
+   ========================================================================= */
+@keyframes sl-enter-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes sl-enter-rise {
+  from { opacity: 0; transform: translateY(7px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes sl-enter-apple {
+  from { opacity: 0; transform: scale(0.985); }
+  to { opacity: 1; transform: scale(1); }
+}
+@keyframes sl-enter-shift {
+  from { opacity: 0; transform: translateX(10px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes sl-dash-flow {
+  from { stroke-dashoffset: 28; }
+  to { stroke-dashoffset: 0; }
+}
+
+.sl-canvas[data-philosophy="apple-keynote"]:not([data-static="1"]) .sl-slide {
+  animation: sl-enter-apple 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.sl-canvas[data-philosophy="systems-keynote"]:not([data-static="1"]) .sl-slide,
+.sl-canvas[data-philosophy="claude-editorial"]:not([data-static="1"]) .sl-slide {
+  animation: sl-enter-rise 180ms ease-out both;
+}
+.sl-canvas[data-philosophy="karpathy-whiteboard"]:not([data-static="1"]) .sl-slide {
+  animation: sl-enter-shift 160ms ease-out both;
+}
+.sl-canvas[data-philosophy="swiss-pyramid"]:not([data-static="1"]) .sl-slide {
+  animation: sl-enter-fade 70ms linear both;
+}
+
+/* Layer 2: In-slide progressive step reveals */
+.sl-canvas:not([data-static="1"]) [data-step] {
+  transition: opacity 190ms ease-out, transform 190ms ease-out;
+}
+.sl-canvas:not([data-static="1"]) .sl-step-hidden {
+  opacity: 0 !important;
+  transform: translateY(6px);
+  pointer-events: none;
+}
+.sl-canvas:not([data-static="1"]) svg .sl-step-hidden {
+  transform: none;
+}
+
+/* Layer 3: Restrained ambient SVG data-flow pulse (systems-keynote & whiteboard only) */
+.sl-canvas[data-philosophy="systems-keynote"]:not([data-static="1"]) .sl-flow,
+.sl-canvas[data-philosophy="karpathy-whiteboard"]:not([data-static="1"]) .sl-flow {
+  stroke-dasharray: 8 6;
+  animation: sl-dash-flow 1.8s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sl-canvas .sl-slide,
+  .sl-canvas .sl-flow {
+    animation: none !important;
+  }
+  .sl-canvas [data-step] {
+    transition: none !important;
+  }
+}
+
+/* =========================================================================
+   1. CLAUDE EDITORIAL
    ========================================================================= */
 .sl-canvas[data-philosophy="claude-editorial"] {
   --sl-bg: #FAF9F6;
@@ -739,7 +857,7 @@ export const SLIDE_CANVAS_CSS = `
 }
 
 /* =========================================================================
-   2. SGLANG SYSTEMS KEYNOTE — Obsidian black + vermilion semantic orange
+   2. SGLANG SYSTEMS KEYNOTE
    ========================================================================= */
 .sl-canvas[data-philosophy="systems-keynote"] {
   --sl-bg: #08090B;
@@ -787,7 +905,7 @@ export const SLIDE_CANVAS_CSS = `
 }
 
 /* =========================================================================
-   3. APPLE KEYNOTE — Pitch black billboards, Rule of Three, Bento Grids
+   3. APPLE KEYNOTE
    ========================================================================= */
 .sl-canvas[data-philosophy="apple-keynote"] {
   --sl-bg: #000000;
@@ -814,10 +932,7 @@ export const SLIDE_CANVAS_CSS = `
 .sl-canvas[data-philosophy="apple-keynote"] .sl-layout-billboard {
   background: radial-gradient(85% 65% at 50% 35%, #16181F 0%, #000000 72%);
 }
-.sl-canvas[data-philosophy="apple-keynote"] .sl-cover {
-  align-items: center;
-  text-align: center;
-}
+.sl-canvas[data-philosophy="apple-keynote"] .sl-cover,
 .sl-canvas[data-philosophy="apple-keynote"] .sl-closing {
   align-items: center;
   text-align: center;
@@ -837,7 +952,7 @@ export const SLIDE_CANVAS_CSS = `
 }
 
 /* =========================================================================
-   4. SWISS-CONSULTING PYRAMID — Action titles, borderless mathematical grid
+   4. SWISS-CONSULTING PYRAMID
    ========================================================================= */
 .sl-canvas[data-philosophy="swiss-pyramid"] {
   --sl-bg: #F8F8F6;
@@ -867,7 +982,6 @@ export const SLIDE_CANVAS_CSS = `
   font-size: 25.5px;
   line-height: 1.24;
 }
-/* Abolish box-itis: clean mathematical columns separated by hairline rules */
 .sl-canvas[data-philosophy="swiss-pyramid"] .sl-col-card,
 .sl-canvas[data-philosophy="swiss-pyramid"] .sl-mod-card,
 .sl-canvas[data-philosophy="swiss-pyramid"] .sl-metric-card {
@@ -877,9 +991,7 @@ export const SLIDE_CANVAS_CSS = `
   border-top: 1.5px solid var(--sl-rule);
   padding: 14px 4px 8px;
 }
-.sl-canvas[data-philosophy="swiss-pyramid"] .sl-two-col {
-  gap: 32px;
-}
+.sl-canvas[data-philosophy="swiss-pyramid"] .sl-two-col { gap: 32px; }
 .sl-canvas[data-philosophy="swiss-pyramid"] .sl-two-col > .sl-col-card + .sl-col-card {
   border-left: 1px solid var(--sl-rule);
   padding-left: 28px;
@@ -892,7 +1004,7 @@ export const SLIDE_CANVAS_CSS = `
 }
 
 /* =========================================================================
-   5. KARPATHY WHITEBOARD — Dot-grid paper, first-principles marker accents
+   5. KARPATHY WHITEBOARD
    ========================================================================= */
 .sl-canvas[data-philosophy="karpathy-whiteboard"] {
   --sl-bg: #FCFBF7;
@@ -943,9 +1055,7 @@ export const SLIDE_CANVAS_CSS = `
   box-sizing: border-box;
 }
 .sl-slide.sl-layout-timeline,
-.sl-slide.sl-layout-bento-poster {
-  padding: 0;
-}
+.sl-slide.sl-layout-bento-poster { padding: 0; }
 
 .sl-main {
   flex: 1;
@@ -954,19 +1064,14 @@ export const SLIDE_CANVAS_CSS = `
   flex-direction: column;
 }
 
-.sl-header {
-  margin-bottom: 18px;
-}
+.sl-header { margin-bottom: 18px; }
 .sl-header--with-partner {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
   gap: 20px;
 }
-.sl-header-text {
-  min-width: 0;
-  flex: 1;
-}
+.sl-header-text { min-width: 0; flex: 1; }
 .sl-partner {
   font-family: var(--sl-font-sans);
   font-size: 13px;
@@ -1044,15 +1149,9 @@ export const SLIDE_CANVAS_CSS = `
   align-items: center;
   gap: 16px 28px;
 }
-.sl-cover--with-visual .sl-cover-meta {
-  grid-column: 1 / -1;
-}
-.sl-cover-visual {
-  height: 310px;
-}
-.sl-eyebrow--cover {
-  margin-bottom: 12px;
-}
+.sl-cover--with-visual .sl-cover-meta { grid-column: 1 / -1; }
+.sl-cover-visual { height: 310px; }
+.sl-eyebrow--cover { margin-bottom: 12px; }
 .sl-cover-title, .sl-closing-title {
   margin: 0;
   font-family: var(--sl-font-heading);
@@ -1117,7 +1216,7 @@ export const SLIDE_CANVAS_CSS = `
   color: var(--sl-ink-secondary);
 }
 
-/* Billboard (Apple Keynote / High-Impact Pivot) */
+/* Billboard */
 .sl-billboard {
   flex: 1;
   display: flex;
@@ -1206,7 +1305,7 @@ export const SLIDE_CANVAS_CSS = `
   color: var(--sl-ink-secondary);
 }
 
-/* Bento Grid (Apple Keynote) */
+/* Bento Grid */
 .sl-bento-grid {
   flex: 1;
   min-height: 0;
@@ -1236,7 +1335,7 @@ export const SLIDE_CANVAS_CSS = `
 .sl-bento-tile--hero .sl-tile-value { font-size: 52px; }
 .sl-bento-tile--hero .sl-tile-title { font-size: 24px; }
 
-/* Bento + Hero Poster (SGLang V1.0 / Miles V0.2 style) */
+/* Bento + Hero Poster */
 .sl-bento-poster {
   width: 100%;
   height: 100%;
@@ -1314,9 +1413,7 @@ export const SLIDE_CANVAS_CSS = `
 .sl-canvas[data-philosophy="claude-editorial"] .sl-bp-poster {
   background: linear-gradient(165deg, #27272A 0%, #18181B 100%);
 }
-.sl-canvas[data-philosophy="swiss-pyramid"] .sl-bp-poster {
-  background: #141715;
-}
+.sl-canvas[data-philosophy="swiss-pyramid"] .sl-bp-poster { background: #141715; }
 .sl-bp-poster-kicker {
   font-size: 17px;
   font-weight: 600;
@@ -1338,9 +1435,7 @@ export const SLIDE_CANVAS_CSS = `
   line-height: 1.45;
   color: rgba(255, 255, 255, 0.85);
 }
-.sl-bp-poster-svg {
-  height: 120px;
-}
+.sl-bp-poster-svg { height: 120px; }
 .sl-bp-poster-badge {
   font-family: var(--sl-font-mono);
   font-size: 13px;
@@ -1349,7 +1444,7 @@ export const SLIDE_CANVAS_CSS = `
   color: rgba(255, 255, 255, 0.88);
 }
 
-/* 3-Zone Engineering Blueprint (SGLang Slides 9-11, 27-28) */
+/* 3-Zone Blueprint */
 .sl-blueprint-grid {
   flex: 1;
   min-height: 0;
@@ -1358,9 +1453,7 @@ export const SLIDE_CANVAS_CSS = `
   gap: 24px;
   align-items: center;
 }
-.sl-blueprint-grid--full {
-  grid-template-columns: 1fr;
-}
+.sl-blueprint-grid--full { grid-template-columns: 1fr; }
 .sl-blueprint-stage {
   height: 100%;
   min-height: 0;
@@ -1409,19 +1502,15 @@ export const SLIDE_CANVAS_CSS = `
   color: var(--sl-muted);
 }
 
-/* Panoramic Timeline (SGLang Slides 3-5) */
+/* Panoramic Timeline */
 .sl-timeline-wrap {
   width: 100%;
   height: 100%;
   display: grid;
   grid-template-columns: 1fr;
 }
-.sl-timeline-wrap--left {
-  grid-template-columns: 248px 1fr;
-}
-.sl-timeline-wrap--right {
-  grid-template-columns: 1fr 248px;
-}
+.sl-timeline-wrap--left { grid-template-columns: 248px 1fr; }
+.sl-timeline-wrap--right { grid-template-columns: 1fr 248px; }
 .sl-tl-bookend {
   background: var(--sl-accent);
   color: #FFFFFF;
@@ -1450,9 +1539,7 @@ export const SLIDE_CANVAS_CSS = `
   height: 100%;
   box-sizing: border-box;
 }
-.sl-tl-header {
-  margin-bottom: 12px;
-}
+.sl-tl-header { margin-bottom: 12px; }
 .sl-tl-canvas {
   flex: 1;
   position: relative;
@@ -1476,10 +1563,7 @@ export const SLIDE_CANVAS_CSS = `
   grid-template-columns: repeat(var(--tl-count, 4), 1fr);
   gap: 8px;
 }
-.sl-tl-node {
-  position: relative;
-  height: 100%;
-}
+.sl-tl-node { position: relative; height: 100%; }
 .sl-tl-dot {
   position: absolute;
   left: 12px;
@@ -1497,25 +1581,11 @@ export const SLIDE_CANVAS_CSS = `
   background: var(--sl-rule-strong);
   opacity: 0.65;
 }
-.sl-tl-card {
-  position: absolute;
-  left: 20px;
-  right: 4px;
-}
-.sl-tl-node--top .sl-tl-stem {
-  bottom: 50%;
-  height: 76px;
-}
-.sl-tl-node--top .sl-tl-card {
-  bottom: calc(50% + 26px);
-}
-.sl-tl-node--bottom .sl-tl-stem {
-  top: 50%;
-  height: 76px;
-}
-.sl-tl-node--bottom .sl-tl-card {
-  top: calc(50% + 26px);
-}
+.sl-tl-card { position: absolute; left: 20px; right: 4px; }
+.sl-tl-node--top .sl-tl-stem { bottom: 50%; height: 76px; }
+.sl-tl-node--top .sl-tl-card { bottom: calc(50% + 26px); }
+.sl-tl-node--bottom .sl-tl-stem { top: 50%; height: 76px; }
+.sl-tl-node--bottom .sl-tl-card { top: calc(50% + 26px); }
 .sl-tl-date {
   font-family: var(--sl-font-mono);
   font-size: 10.5px;
@@ -1532,19 +1602,10 @@ export const SLIDE_CANVAS_CSS = `
   color: var(--sl-ink-strong);
   margin-bottom: 4px;
 }
-.sl-tl-detail {
-  font-size: 11.5px;
-  line-height: 1.4;
-  color: var(--sl-muted);
-}
+.sl-tl-detail { font-size: 11.5px; line-height: 1.4; color: var(--sl-muted); }
 
-/* Diagram Slide */
-.sl-diagram-body {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-}
+/* Diagram */
+.sl-diagram-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .sl-diagram-body--split {
   display: grid;
   grid-template-columns: 1.45fr 0.75fr;
@@ -1559,34 +1620,16 @@ export const SLIDE_CANVAS_CSS = `
   align-items: center;
   justify-content: center;
 }
-.sl-diagram-aside {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-.sl-side-metrics {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 14px;
-}
-.sl-side-metric {
-  border-left: 2px solid var(--sl-accent);
-  padding-left: 14px;
-}
+.sl-diagram-aside { display: flex; flex-direction: column; gap: 14px; }
+.sl-side-metrics { display: grid; grid-template-columns: 1fr; gap: 14px; }
+.sl-side-metric { border-left: 2px solid var(--sl-accent); padding-left: 14px; }
 
-/* Modular Grid (Claude Editorial / Swiss Pyramid) */
-.sl-mod-grid {
-  flex: 1;
-  min-height: 0;
-  display: grid;
-  gap: 16px;
-  align-content: stretch;
-}
+/* Modular Grid */
+.sl-mod-grid { flex: 1; min-height: 0; display: grid; gap: 16px; align-content: stretch; }
 .sl-mod-grid--2 { grid-template-columns: repeat(2, 1fr); }
 .sl-mod-grid--3 { grid-template-columns: repeat(3, 1fr); }
 .sl-mod-grid--2x2 { grid-template-columns: repeat(2, 1fr); grid-template-rows: repeat(2, 1fr); }
 .sl-mod-grid--3x2 { grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(2, 1fr); }
-
 .sl-mod-card {
   background: var(--sl-surface);
   border: 1px solid var(--sl-rule);
@@ -1596,10 +1639,7 @@ export const SLIDE_CANVAS_CSS = `
   flex-direction: column;
   gap: 8px;
 }
-.sl-mod-card--accent {
-  background: var(--sl-accent-soft);
-  border-color: var(--sl-accent-border);
-}
+.sl-mod-card--accent { background: var(--sl-accent-soft); border-color: var(--sl-accent-border); }
 
 .sl-tile-badge {
   font-family: var(--sl-font-mono);
@@ -1626,18 +1666,8 @@ export const SLIDE_CANVAS_CSS = `
   line-height: 1.28;
   color: var(--sl-ink-strong);
 }
-.sl-tile-body {
-  margin: 0;
-  font-size: 13.5px;
-  line-height: 1.48;
-  color: var(--sl-ink-secondary);
-}
-.sl-chip-grid {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 4px;
-}
+.sl-tile-body { margin: 0; font-size: 13.5px; line-height: 1.48; color: var(--sl-ink-secondary); }
+.sl-chip-grid { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
 .sl-chip {
   font-family: var(--sl-font-sans);
   font-size: 11.5px;
@@ -1648,7 +1678,7 @@ export const SLIDE_CANVAS_CSS = `
   color: var(--sl-ink-strong);
 }
 
-/* Two-column & Incident Postmortem */
+/* Two-column */
 .sl-two-col {
   flex: 1;
   min-height: 0;
@@ -1666,9 +1696,7 @@ export const SLIDE_CANVAS_CSS = `
   flex-direction: column;
   gap: 10px;
 }
-.sl-col-card--svg {
-  justify-content: center;
-}
+.sl-col-card--svg { justify-content: center; }
 .sl-col-kicker {
   font-family: var(--sl-font-mono);
   font-size: 11px;
@@ -1686,18 +1714,8 @@ export const SLIDE_CANVAS_CSS = `
   padding-bottom: 8px;
   border-bottom: 1px solid var(--sl-rule);
 }
-.sl-col-body {
-  margin: 0;
-  font-size: 14.5px;
-  line-height: 1.52;
-  color: var(--sl-ink-secondary);
-}
-.sl-col-sections {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  margin-top: 4px;
-}
+.sl-col-body { margin: 0; font-size: 14.5px; line-height: 1.52; color: var(--sl-ink-secondary); }
+.sl-col-sections { display: flex; flex-direction: column; gap: 12px; margin-top: 4px; }
 .sl-col-sec-label {
   font-family: var(--sl-font-mono);
   font-size: 10.5px;
@@ -1707,22 +1725,13 @@ export const SLIDE_CANVAS_CSS = `
   color: var(--sl-accent);
   margin-bottom: 3px;
 }
-.sl-col-sec-text {
-  font-size: 13.5px;
-  line-height: 1.48;
-  color: var(--sl-ink);
-}
+.sl-col-sec-text { font-size: 13.5px; line-height: 1.48; color: var(--sl-ink); }
 
-/* Metrics (Standard + Chart-Split Quad) */
-.sl-metrics {
-  display: grid;
-  gap: 18px;
-  margin-bottom: 16px;
-}
+/* Metrics */
+.sl-metrics { display: grid; gap: 18px; margin-bottom: 16px; }
 .sl-metrics--2 { grid-template-columns: repeat(2, 1fr); }
 .sl-metrics--3 { grid-template-columns: repeat(3, 1fr); }
 .sl-metrics--4 { grid-template-columns: repeat(4, 1fr); }
-
 .sl-metric-card {
   background: var(--sl-surface);
   border: 1px solid var(--sl-rule);
@@ -1740,26 +1749,10 @@ export const SLIDE_CANVAS_CSS = `
   gap: 28px;
   align-items: center;
 }
-.sl-metrics-chart {
-  height: 100%;
-  min-height: 0;
-}
-.sl-metrics-quad {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 24px 22px;
-}
-.sl-quad-item {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.sl-metric-idx {
-  font-family: var(--sl-font-sans);
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--sl-ink-secondary);
-}
+.sl-metrics-chart { height: 100%; min-height: 0; }
+.sl-metrics-quad { display: grid; grid-template-columns: 1fr 1fr; gap: 24px 22px; }
+.sl-quad-item { display: flex; flex-direction: column; gap: 4px; }
+.sl-metric-idx { font-family: var(--sl-font-sans); font-size: 11.5px; font-weight: 600; color: var(--sl-ink-secondary); }
 .sl-metric-value {
   font-family: var(--sl-font-heading);
   font-size: 46px;
@@ -1769,75 +1762,23 @@ export const SLIDE_CANVAS_CSS = `
   color: var(--sl-accent);
   font-variant-numeric: tabular-nums;
 }
-.sl-metric-value--sm {
-  font-size: 32px;
-}
-.sl-metric-label {
-  font-family: var(--sl-font-sans);
-  font-size: 13.5px;
-  font-weight: 600;
-  color: var(--sl-ink-strong);
-}
-.sl-metric-detail {
-  font-size: 12.5px;
-  line-height: 1.42;
-  color: var(--sl-muted);
-}
+.sl-metric-value--sm { font-size: 32px; }
+.sl-metric-label { font-family: var(--sl-font-sans); font-size: 13.5px; font-weight: 600; color: var(--sl-ink-strong); }
+.sl-metric-detail { font-size: 12.5px; line-height: 1.42; color: var(--sl-muted); }
 
 /* Bullets */
-.sl-content-body {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-}
-.sl-bullets {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-.sl-bullets li {
-  display: flex;
-  align-items: flex-start;
-  gap: 13px;
-  font-size: 17.5px;
-  line-height: 1.5;
-  color: var(--sl-ink);
-}
-.sl-bullets li strong {
-  color: var(--sl-ink-strong);
-  font-weight: 600;
-}
-.sl-bullet-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--sl-accent);
-  margin-top: 10px;
-  flex-shrink: 0;
-}
+.sl-content-body { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: center; }
+.sl-bullets { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 14px; }
+.sl-bullets li { display: flex; align-items: flex-start; gap: 13px; font-size: 17.5px; line-height: 1.5; color: var(--sl-ink); }
+.sl-bullets li strong { color: var(--sl-ink-strong); font-weight: 600; }
+.sl-bullet-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--sl-accent); margin-top: 10px; flex-shrink: 0; }
 .sl-bullets--compact { gap: 9px; }
 .sl-bullets--compact li { font-size: 14.5px; line-height: 1.46; gap: 9px; }
 .sl-bullets--compact .sl-bullet-dot { width: 5px; height: 5px; margin-top: 8px; }
 
 /* Code */
-.sl-code-grid {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-.sl-code-grid--split {
-  display: grid;
-  grid-template-columns: 1.35fr 0.85fr;
-  gap: 22px;
-  align-items: start;
-}
+.sl-code-grid { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 16px; }
+.sl-code-grid--split { display: grid; grid-template-columns: 1.35fr 0.85fr; gap: 22px; align-items: start; }
 .sl-code-box {
   background: var(--sl-code-bg);
   border: 1px solid var(--sl-rule);
@@ -1866,26 +1807,11 @@ export const SLIDE_CANVAS_CSS = `
   color: var(--sl-ink-strong);
   white-space: pre;
 }
-.sl-code-aside {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  padding-top: 4px;
-}
+.sl-code-aside { display: flex; flex-direction: column; gap: 14px; padding-top: 4px; }
 
 /* Quote */
-.sl-quote-wrap {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  padding: 0 28px;
-}
-.sl-quote-kicker {
-  font-size: 14px;
-  color: var(--sl-muted);
-  margin-bottom: 12px;
-}
+.sl-quote-wrap { flex: 1; display: flex; flex-direction: column; justify-content: center; padding: 0 28px; }
+.sl-quote-kicker { font-size: 14px; color: var(--sl-muted); margin-bottom: 12px; }
 .sl-quote-text {
   margin: 0;
   padding-left: 24px;
@@ -1895,20 +1821,10 @@ export const SLIDE_CANVAS_CSS = `
   line-height: 1.4;
   color: var(--sl-ink-strong);
 }
-.sl-quote-attr {
-  margin-top: 20px;
-  padding-left: 27px;
-  font-size: 15px;
-  font-weight: 500;
-  color: var(--sl-muted);
-}
+.sl-quote-attr { margin-top: 20px; padding-left: 27px; font-size: 15px; font-weight: 500; color: var(--sl-muted); }
 
 /* Table */
-.sl-table-wrap {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-}
+.sl-table-wrap { flex: 1; min-height: 0; overflow: auto; }
 .sl-table {
   width: 100%;
   border-collapse: collapse;
@@ -1918,23 +1834,13 @@ export const SLIDE_CANVAS_CSS = `
   border-top: 2px solid var(--sl-rule-strong);
   border-bottom: 2px solid var(--sl-rule-strong);
 }
-.sl-table th {
-  text-align: left;
-  padding: 10px 14px;
-  font-weight: 600;
-  color: var(--sl-ink-strong);
-  border-bottom: 1px solid var(--sl-rule-strong);
-}
-.sl-table td {
-  padding: 10px 14px;
-  color: var(--sl-ink);
-  border-bottom: 1px solid var(--sl-rule);
-}
+.sl-table th { text-align: left; padding: 10px 14px; font-weight: 600; color: var(--sl-ink-strong); border-bottom: 1px solid var(--sl-rule-strong); }
+.sl-table td { padding: 10px 14px; color: var(--sl-ink); border-bottom: 1px solid var(--sl-rule); }
 .sl-table tbody tr:last-child td { border-bottom: 0; }
 .sl-table tbody tr.sl-row-highlight { background: var(--sl-highlight-row); }
 .sl-table tbody tr.sl-row-highlight td { color: var(--sl-ink-strong); font-weight: 500; }
 
-/* Bottom Takeaway */
+/* Takeaway */
 .sl-takeaway {
   margin-top: 14px;
   padding: 10px 15px;
@@ -1947,7 +1853,7 @@ export const SLIDE_CANVAS_CSS = `
   color: var(--sl-ink-strong);
 }
 
-/* Slide Footer */
+/* Footer */
 .sl-footer {
   margin-top: 14px;
   padding-top: 9px;
@@ -1960,17 +1866,8 @@ export const SLIDE_CANVAS_CSS = `
   font-size: 11.5px;
   color: var(--sl-muted);
 }
-.sl-footer-source {
-  font-style: italic;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.sl-footer-num {
-  font-family: var(--sl-font-mono);
-  font-variant-numeric: tabular-nums;
-  flex-shrink: 0;
-}
+.sl-footer-source { font-style: italic; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sl-footer-num { font-family: var(--sl-font-mono); font-variant-numeric: tabular-nums; flex-shrink: 0; }
 `;
 
 function safeJsonForScript(obj: unknown): string {
@@ -1978,9 +1875,177 @@ function safeJsonForScript(obj: unknown): string {
 }
 
 /**
- * Exports a self-contained, zero-dependency HTML presentation with its philosophy
- * permanently locked (no runtime theme switcher, ignores ?theme= overrides).
- * Compatible with strict opaque-origin sandbox CSP and ?embed=1 mode.
+ * Renders a static print-ready HTML document with exact 960x540 pages (all steps complete,
+ * zero animations) for headless Chromium PDF printing.
+ */
+export function exportPrintHtml(deck: DeckRecord): string {
+  const philosophy = deck.philosophy;
+  const pagesHtml = deck.slides
+    .map((slide, idx) => {
+      const inner = renderSlideInnerHtml(slide, idx, deck.slides.length, deck);
+      return `<section class="print-page"><div class="sl-canvas" data-philosophy="${philosophy}" data-static="1">${inner}</div></section>`;
+    })
+    .join("\n");
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>${escapeHtml(deck.title)}</title>
+  <style>
+    @page { size: ${SLIDE_WIDTH}px ${SLIDE_HEIGHT}px; margin: 0; }
+    * { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+    html, body { margin: 0; padding: 0; background: #000; }
+    .print-page {
+      width: ${SLIDE_WIDTH}px;
+      height: ${SLIDE_HEIGHT}px;
+      overflow: hidden;
+      page-break-after: always;
+      break-after: page;
+    }
+    .print-page:last-child { page-break-after: auto; break-after: auto; }
+    ${SLIDE_CANVAS_CSS}
+  </style>
+</head>
+<body>
+${pagesHtml}
+</body>
+</html>`;
+}
+
+/**
+ * Renders a single static slide HTML page (exact 960x540, final step state) for PNG capture.
+ */
+export function exportSingleSlideHtml(deck: DeckRecord, slideIndex: number): string {
+  const slide = deck.slides[slideIndex];
+  const inner = renderSlideInnerHtml(slide, slideIndex, deck.slides.length, deck);
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; width: ${SLIDE_WIDTH}px; height: ${SLIDE_HEIGHT}px; overflow: hidden; }
+    ${SLIDE_CANVAS_CSS}
+  </style>
+</head>
+<body>
+  <div class="sl-canvas" data-philosophy="${deck.philosophy}" data-static="1">${inner}</div>
+</body>
+</html>`;
+}
+
+/**
+ * Renders a crisp contact-sheet overview grid HTML for PNG overview capture.
+ */
+export function exportOverviewGridHtml(deck: DeckRecord): { html: string; width: number; height: number } {
+  const meta = PHILOSOPHIES[deck.philosophy];
+  const cols = deck.slides.length <= 2 ? deck.slides.length : deck.slides.length <= 4 ? 2 : 3;
+  const rows = Math.max(1, Math.ceil(deck.slides.length / cols));
+  const thumbW = 480;
+  const thumbH = 270;
+  const scale = thumbW / SLIDE_WIDTH;
+  const gap = 22;
+  const headerH = 74;
+  const pad = 28;
+  const labelH = 26;
+  const width = pad * 2 + cols * thumbW + (cols - 1) * gap;
+  const height = pad * 2 + headerH + rows * (thumbH + labelH) + (rows - 1) * gap;
+
+  const bg = meta.isDarkShell ? "#0B0C10" : "#EAE9E4";
+  const ink = meta.isDarkShell ? "#F3F4F6" : "#18181B";
+  const muted = meta.isDarkShell ? "#9CA3AF" : "#52525B";
+  const border = meta.isDarkShell ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.12)";
+
+  const cards = deck.slides
+    .map((slide, idx) => {
+      const inner = renderSlideInnerHtml(slide, idx, deck.slides.length, deck);
+      return `
+        <div class="ov-card">
+          <div class="ov-frame">
+            <div class="ov-scaler">
+              <div class="sl-canvas" data-philosophy="${deck.philosophy}" data-static="1">${inner}</div>
+            </div>
+          </div>
+          <div class="ov-label"><span>${padNum(idx + 1)}</span> ${escapeHtml(slide.title)}</div>
+        </div>
+      `;
+    })
+    .join("");
+
+  const html = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: ${width}px;
+      height: ${height}px;
+      background: ${bg};
+      color: ${ink};
+      font-family: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+      overflow: hidden;
+    }
+    .ov-wrap { padding: ${pad}px; }
+    .ov-head {
+      height: ${headerH - 12}px;
+      margin-bottom: 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      border-bottom: 1px solid ${border};
+    }
+    .ov-title { font-size: 24px; font-weight: 700; letter-spacing: -0.02em; }
+    .ov-meta { font-size: 13px; color: ${muted}; }
+    .ov-grid {
+      display: grid;
+      grid-template-columns: repeat(${cols}, ${thumbW}px);
+      gap: ${gap}px;
+    }
+    .ov-frame {
+      width: ${thumbW}px;
+      height: ${thumbH}px;
+      overflow: hidden;
+      border-radius: 6px;
+      box-shadow: 0 4px 16px rgba(0,0,0,0.22), 0 0 0 1px ${border};
+    }
+    .ov-scaler { transform: scale(${scale}); transform-origin: top left; }
+    .ov-label {
+      height: ${labelH}px;
+      line-height: ${labelH}px;
+      font-size: 12.5px;
+      color: ${muted};
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .ov-label span { font-family: "IBM Plex Mono", monospace; font-weight: 600; color: ${ink}; margin-right: 4px; }
+    ${SLIDE_CANVAS_CSS}
+  </style>
+</head>
+<body>
+  <div class="ov-wrap">
+    <div class="ov-head">
+      <div class="ov-title">${escapeHtml(deck.title)}</div>
+      <div class="ov-meta">${escapeHtml(meta.name)} · ${deck.slides.length} slides</div>
+    </div>
+    <div class="ov-grid">${cards}</div>
+  </div>
+</body>
+</html>`;
+
+  return { html, width, height };
+}
+
+/**
+ * Exports a self-contained, zero-dependency HTML presentation with:
+ * - Locked philosophy (no runtime theme switcher, ignores ?theme=)
+ * - 3-layer Philosophy-Native motion + step-by-step builds
+ * - Lightweight Presenter View (P key: dual-window sync with in-window HUD sandbox fallback)
+ * - Compatible with strict opaque-origin sandbox CSP and ?embed=1 mode.
  */
 export function exportStandaloneHtml(deck: DeckRecord): string {
   const philosophy: PhilosophyId = deck.philosophy;
@@ -1989,11 +2054,22 @@ export function exportStandaloneHtml(deck: DeckRecord): string {
     id: slide.id,
     title: slide.title,
     notes: slide.notes || "",
+    maxStep: getSlideMaxStep(slide),
     html: renderSlideInnerHtml(slide, idx, deck.slides.length, deck),
   }));
 
   const safeTitle = escapeHtml(deck.title);
   const shellTone = meta.isDarkShell ? "dark" : "light";
+  const accentHex =
+    philosophy === "systems-keynote"
+      ? "#FF5A1F"
+      : philosophy === "apple-keynote"
+        ? "#2997FF"
+        : philosophy === "swiss-pyramid"
+          ? "#2D6A4F"
+          : philosophy === "karpathy-whiteboard"
+            ? "#1D4ED8"
+            : "#C25B3A";
 
   return `<!doctype html>
 <html lang="en">
@@ -2020,7 +2096,7 @@ export function exportStandaloneHtml(deck: DeckRecord): string {
       --bar-border: rgba(255, 255, 255, 0.10);
       --bar-bg: #0c0d11;
       --badge-bg: rgba(255, 255, 255, 0.08);
-      --progress: ${philosophy === "systems-keynote" ? "#FF5A1F" : "#2997FF"};
+      --progress: ${accentHex};
     }
     body[data-shell-tone="light"] {
       background: #EAE9E4;
@@ -2028,15 +2104,10 @@ export function exportStandaloneHtml(deck: DeckRecord): string {
       --bar-border: rgba(24, 24, 27, 0.12);
       --bar-bg: #F4F3EE;
       --badge-bg: rgba(24, 24, 27, 0.07);
-      --progress: ${philosophy === "swiss-pyramid" ? "#2D6A4F" : philosophy === "karpathy-whiteboard" ? "#1D4ED8" : "#C25B3A"};
+      --progress: ${accentHex};
     }
 
-    .deck-shell {
-      width: 100%;
-      height: 100%;
-      display: flex;
-      flex-direction: column;
-    }
+    .deck-shell { width: 100%; height: 100%; display: flex; flex-direction: column; }
 
     .topbar {
       height: 46px;
@@ -2052,18 +2123,8 @@ export function exportStandaloneHtml(deck: DeckRecord): string {
     }
     body[data-embed="1"] .topbar { display: none; }
 
-    .topbar-left {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      min-width: 0;
-    }
-    .deck-name {
-      font-weight: 600;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
+    .topbar-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .deck-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .philosophy-badge {
       font-size: 11px;
       font-weight: 500;
@@ -2074,12 +2135,7 @@ export function exportStandaloneHtml(deck: DeckRecord): string {
       white-space: nowrap;
       flex-shrink: 0;
     }
-    .topbar-right {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      flex-shrink: 0;
-    }
+    .topbar-right { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 
     .ctrl-btn {
       appearance: none;
@@ -2095,9 +2151,19 @@ export function exportStandaloneHtml(deck: DeckRecord): string {
     }
     .ctrl-btn:hover:not(:disabled) { background: var(--badge-bg); }
     .ctrl-btn:disabled { opacity: 0.38; cursor: default; }
+    .ctrl-btn[aria-pressed="true"] { background: var(--badge-bg); font-weight: 600; }
+
+    .main-area {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      position: relative;
+      overflow: hidden;
+    }
 
     .stage-wrap {
       flex: 1;
+      min-width: 0;
       min-height: 0;
       display: flex;
       align-items: center;
@@ -2115,6 +2181,41 @@ export function exportStandaloneHtml(deck: DeckRecord): string {
       box-shadow: 0 12px 36px rgba(0, 0, 0, 0.28), 0 0 0 1px var(--bar-border);
     }
     .stage-scaler { transform-origin: top left; }
+
+    /* In-window Presenter HUD fallback (for sandboxed iframes without allow-popups) */
+    .presenter-hud {
+      width: 310px;
+      border-left: 1px solid var(--bar-border);
+      background: var(--bar-bg);
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      flex-shrink: 0;
+      overflow: auto;
+    }
+    .presenter-hud[hidden] { display: none; }
+    .hud-timer-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--bar-border);
+    }
+    .hud-timer { font-family: "IBM Plex Mono", monospace; font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+    .hud-label { font-size: 10.5px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; opacity: 0.65; margin-bottom: 6px; }
+    .hud-next-frame {
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      position: relative;
+      overflow: hidden;
+      border-radius: 6px;
+      border: 1px solid var(--bar-border);
+      pointer-events: none;
+    }
+    .hud-next-scaler { position: absolute; top: 0; left: 0; transform-origin: top left; }
+    .hud-notes { font-size: 13.5px; line-height: 1.58; white-space: pre-wrap; opacity: 0.92; }
 
     .grid-view {
       position: absolute;
@@ -2143,29 +2244,9 @@ export function exportStandaloneHtml(deck: DeckRecord): string {
       gap: 6px;
     }
     .thumb-card.active { border-color: var(--progress); }
-    .thumb-frame {
-      position: relative;
-      width: 100%;
-      aspect-ratio: 16 / 9;
-      overflow: hidden;
-      border-radius: 4px;
-      pointer-events: none;
-    }
-    .thumb-scaler {
-      position: absolute;
-      top: 0;
-      left: 0;
-      transform-origin: top left;
-    }
-    .thumb-meta {
-      font-size: 11.5px;
-      display: flex;
-      gap: 6px;
-      opacity: 0.85;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
+    .thumb-frame { position: relative; width: 100%; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 4px; pointer-events: none; }
+    .thumb-scaler { position: absolute; top: 0; left: 0; transform-origin: top left; }
+    .thumb-meta { font-size: 11.5px; display: flex; gap: 6px; opacity: 0.85; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
     .notes-bar {
       padding: 10px 18px;
@@ -2191,21 +2272,10 @@ export function exportStandaloneHtml(deck: DeckRecord): string {
       font-size: 12.5px;
       flex-shrink: 0;
     }
-    .progress-track {
-      flex: 1;
-      max-width: 340px;
-      height: 4px;
-      background: var(--badge-bg);
-      border-radius: 99px;
-      overflow: hidden;
-    }
-    .progress-fill {
-      height: 100%;
-      background: var(--progress);
-      width: 0%;
-    }
+    .progress-track { flex: 1; max-width: 340px; height: 4px; background: var(--badge-bg); border-radius: 99px; overflow: hidden; }
+    .progress-fill { height: 100%; background: var(--progress); width: 0%; }
     .nav-group { display: flex; align-items: center; gap: 8px; }
-    .counter { font-family: "IBM Plex Mono", monospace; font-variant-numeric: tabular-nums; min-width: 54px; text-align: center; }
+    .counter { font-family: "IBM Plex Mono", monospace; font-variant-numeric: tabular-nums; min-width: 60px; text-align: center; }
 
     ${SLIDE_CANVAS_CSS}
   </style>
@@ -2220,18 +2290,43 @@ export function exportStandaloneHtml(deck: DeckRecord): string {
       <div class="topbar-right">
         <button class="ctrl-btn" id="btn-grid" type="button">Grid</button>
         <button class="ctrl-btn" id="btn-notes" type="button" hidden>Notes</button>
+        <button class="ctrl-btn" id="btn-present" type="button" title="Presenter View (P)">Present</button>
         <button class="ctrl-btn" id="btn-fs" type="button">Fullscreen</button>
       </div>
     </header>
 
-    <main class="stage-wrap" id="stage-wrap">
-      <div class="stage-box" id="stage-box">
-        <div class="stage-scaler" id="stage-scaler">
-          <div class="sl-canvas" id="slide-canvas" data-philosophy="${philosophy}"></div>
+    <div class="main-area">
+      <main class="stage-wrap" id="stage-wrap">
+        <div class="stage-box" id="stage-box">
+          <div class="stage-scaler" id="stage-scaler">
+            <div class="sl-canvas" id="slide-canvas" data-philosophy="${philosophy}"></div>
+          </div>
         </div>
-      </div>
-      <div class="grid-view" id="grid-view" hidden></div>
-    </main>
+        <div class="grid-view" id="grid-view" hidden></div>
+      </main>
+
+      <aside class="presenter-hud" id="presenter-hud" hidden>
+        <div class="hud-timer-row">
+          <span class="hud-timer" id="hud-timer">00:00</span>
+          <div style="display:flex;gap:5px;">
+            <button class="ctrl-btn" id="hud-pause" type="button">Pause</button>
+            <button class="ctrl-btn" id="hud-reset" type="button">Reset</button>
+          </div>
+        </div>
+        <div>
+          <div class="hud-label">Next Slide</div>
+          <div class="hud-next-frame" id="hud-next-frame">
+            <div class="hud-next-scaler" id="hud-next-scaler">
+              <div class="sl-canvas" id="hud-next-canvas" data-philosophy="${philosophy}" data-static="1"></div>
+            </div>
+          </div>
+        </div>
+        <div>
+          <div class="hud-label">Speaker Notes</div>
+          <div class="hud-notes" id="hud-notes"></div>
+        </div>
+      </aside>
+    </div>
 
     <aside class="notes-bar" id="notes-bar" hidden></aside>
 
@@ -2244,7 +2339,7 @@ export function exportStandaloneHtml(deck: DeckRecord): string {
       <div class="progress-track" aria-hidden="true">
         <div class="progress-fill" id="progress-fill"></div>
       </div>
-      <div style="opacity:0.62;font-size:11.5px;">← / → · G Grid</div>
+      <div style="opacity:0.62;font-size:11.5px;">← / → · G Grid · P Present</div>
     </footer>
   </div>
 
@@ -2255,10 +2350,22 @@ export function exportStandaloneHtml(deck: DeckRecord): string {
       const SLIDE_W = ${SLIDE_WIDTH};
       const SLIDE_H = ${SLIDE_HEIGHT};
       const PHILOSOPHY = ${JSON.stringify(philosophy)};
+      const DECK_ID = ${JSON.stringify(deck.id)};
+      const DECK_TITLE = ${JSON.stringify(deck.title)};
       const slides = JSON.parse(document.getElementById("slides-rendered-data").textContent || "[]");
       let current = 0;
+      let step = 0;
+      let lastRenderedSlide = -1;
       let gridOpen = false;
       let notesOpen = false;
+      let hudOpen = false;
+      let presenterWin = null;
+      let channel = null;
+
+      // Timer state for in-window Presenter HUD
+      let timerSecs = 0;
+      let timerRunning = false;
+      let timerHandle = null;
 
       try {
         const params = new URLSearchParams(window.location.search);
@@ -2268,6 +2375,25 @@ export function exportStandaloneHtml(deck: DeckRecord): string {
           current = hashNum - 1;
         }
       } catch (_) {}
+
+      try {
+        if (typeof BroadcastChannel !== "undefined") {
+          channel = new BroadcastChannel("slides-sync-" + DECK_ID);
+          channel.onmessage = (ev) => {
+            const msg = ev.data || {};
+            if (msg.type === "nav") {
+              setPosition(msg.slide, msg.step, false);
+            }
+          };
+        }
+      } catch (_) {}
+
+      window.addEventListener("message", (ev) => {
+        const msg = ev.data || {};
+        if (msg && msg.__slidesSync && msg.type === "nav") {
+          setPosition(msg.slide, msg.step, false);
+        }
+      });
 
       const stageWrap = document.getElementById("stage-wrap");
       const stageBox = document.getElementById("stage-box");
@@ -2281,7 +2407,16 @@ export function exportStandaloneHtml(deck: DeckRecord): string {
       const btnNext = document.getElementById("btn-next");
       const btnGrid = document.getElementById("btn-grid");
       const btnNotes = document.getElementById("btn-notes");
+      const btnPresent = document.getElementById("btn-present");
       const btnFs = document.getElementById("btn-fs");
+      const presenterHud = document.getElementById("presenter-hud");
+      const hudTimer = document.getElementById("hud-timer");
+      const hudPause = document.getElementById("hud-pause");
+      const hudReset = document.getElementById("hud-reset");
+      const hudNextFrame = document.getElementById("hud-next-frame");
+      const hudNextScaler = document.getElementById("hud-next-scaler");
+      const hudNextCanvas = document.getElementById("hud-next-canvas");
+      const hudNotes = document.getElementById("hud-notes");
 
       function esc(str) {
         return String(str || "")
@@ -2289,6 +2424,19 @@ export function exportStandaloneHtml(deck: DeckRecord): string {
           .replace(/</g, "&lt;")
           .replace(/>/g, "&gt;")
           .replace(/"/g, "&quot;");
+      }
+
+      function fmtTime(sec) {
+        const m = Math.floor(sec / 60);
+        const s = sec % 60;
+        return (m < 10 ? "0" : "") + m + ":" + (s < 10 ? "0" : "") + s;
+      }
+
+      function applySteps() {
+        canvas.querySelectorAll("[data-step]").forEach((el) => {
+          const req = parseInt(el.getAttribute("data-step") || "0", 10);
+          el.classList.toggle("sl-step-hidden", req > step);
+        });
       }
 
       function fitStage() {
@@ -2300,32 +2448,106 @@ export function exportStandaloneHtml(deck: DeckRecord): string {
         stageBox.style.width = Math.floor(SLIDE_W * scale) + "px";
         stageBox.style.height = Math.floor(SLIDE_H * scale) + "px";
         stageScaler.style.transform = "scale(" + scale + ")";
+        if (hudOpen) {
+          const nw = hudNextFrame.clientWidth || 280;
+          hudNextScaler.style.transform = "scale(" + (nw / SLIDE_W) + ")";
+        }
       }
 
-      function renderSlide() {
-        const item = slides[current] || { html: "", notes: "" };
-        canvas.innerHTML = item.html;
-        counter.textContent = (current + 1) + " / " + Math.max(1, slides.length);
+      function broadcastState() {
+        const payload = { __slidesSync: true, type: "state", slide: current, step: step };
+        try { channel?.postMessage(payload); } catch (_) {}
+        try {
+          if (presenterWin && !presenterWin.closed) {
+            presenterWin.postMessage(payload, "*");
+          }
+        } catch (_) {}
+      }
+
+      function updateHud() {
+        if (!hudOpen) return;
+        const item = slides[current] || { notes: "" };
+        const nextItem = slides[current + 1];
+        hudNotes.textContent = item.notes && item.notes.trim() ? item.notes : "(No speaker notes for this slide)";
+        if (nextItem) {
+          hudNextCanvas.innerHTML = nextItem.html;
+        } else {
+          hudNextCanvas.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:100%;font-size:28px;opacity:0.5;">End of deck</div>';
+        }
+        const nw = hudNextFrame.clientWidth || 280;
+        hudNextScaler.style.transform = "scale(" + (nw / SLIDE_W) + ")";
+      }
+
+      function renderSlide(shouldBroadcast) {
+        const item = slides[current] || { html: "", notes: "", maxStep: 0 };
+        if (lastRenderedSlide !== current) {
+          canvas.innerHTML = item.html;
+          lastRenderedSlide = current;
+        }
+        applySteps();
+
+        const maxStep = item.maxStep || 0;
+        counter.textContent =
+          (current + 1) + " / " + Math.max(1, slides.length) +
+          (maxStep > 0 ? " (" + step + "/" + maxStep + ")" : "");
         progressFill.style.width = (slides.length ? ((current + 1) / slides.length) * 100 : 0) + "%";
-        btnPrev.disabled = current <= 0;
-        btnNext.disabled = current >= slides.length - 1;
+        btnPrev.disabled = current <= 0 && step <= 0;
+        btnNext.disabled = current >= slides.length - 1 && step >= maxStep;
 
         const hasNotes = Boolean(item.notes && item.notes.trim());
-        btnNotes.hidden = !hasNotes;
-        if (hasNotes && notesOpen) {
+        btnNotes.hidden = !hasNotes || hudOpen;
+        if (hasNotes && notesOpen && !hudOpen) {
           notesBar.textContent = item.notes;
           notesBar.hidden = false;
         } else {
           notesBar.hidden = true;
         }
+        updateHud();
         fitStage();
+        if (shouldBroadcast !== false) broadcastState();
+      }
+
+      function setPosition(nextSlide, nextStep, shouldBroadcast) {
+        const clampedSlide = Math.max(0, Math.min(slides.length - 1, nextSlide));
+        const maxS = (slides[clampedSlide] && slides[clampedSlide].maxStep) || 0;
+        const clampedStep = Math.max(0, Math.min(maxS, nextStep));
+        current = clampedSlide;
+        step = clampedStep;
+        renderSlide(shouldBroadcast);
+      }
+
+      function advance(delta, skipSteps) {
+        const curMax = (slides[current] && slides[current].maxStep) || 0;
+        if (delta > 0) {
+          if (!skipSteps && step < curMax) {
+            step += 1;
+            renderSlide(true);
+            return;
+          }
+          if (current < slides.length - 1) {
+            current += 1;
+            step = 0;
+            renderSlide(true);
+          }
+        } else if (delta < 0) {
+          if (!skipSteps && step > 0) {
+            step -= 1;
+            renderSlide(true);
+            return;
+          }
+          if (current > 0) {
+            current -= 1;
+            step = skipSteps ? 0 : ((slides[current] && slides[current].maxStep) || 0);
+            renderSlide(true);
+          }
+        }
       }
 
       function renderGrid() {
         gridView.innerHTML = slides
           .map((s, idx) =>
             '<button type="button" class="thumb-card' + (idx === current ? " active" : "") + '" data-idx="' + idx + '">' +
-              '<div class="thumb-frame"><div class="thumb-scaler"><div class="sl-canvas" data-philosophy="' + PHILOSOPHY + '">' + s.html + '</div></div></div>' +
+              '<div class="thumb-frame"><div class="thumb-scaler"><div class="sl-canvas" data-philosophy="' + PHILOSOPHY + '" data-static="1">' + s.html + '</div></div></div>' +
               '<div class="thumb-meta"><span>' + (idx + 1) + '.</span><span>' + esc(s.title || "Slide") + '</span></div>' +
             '</button>'
           )
@@ -2337,23 +2559,124 @@ export function exportStandaloneHtml(deck: DeckRecord): string {
           scaler.style.transform = "scale(" + scale + ")";
           card.addEventListener("click", () => {
             current = Number(card.dataset.idx);
+            step = 0;
             gridOpen = false;
             gridView.hidden = true;
-            renderSlide();
+            renderSlide(true);
           });
         });
       }
 
-      function go(delta) {
-        const next = Math.max(0, Math.min(slides.length - 1, current + delta));
-        if (next !== current) {
-          current = next;
-          renderSlide();
-        }
+      function startHudTimer() {
+        if (timerHandle) clearInterval(timerHandle);
+        timerRunning = true;
+        hudPause.textContent = "Pause";
+        timerHandle = setInterval(() => {
+          if (timerRunning) {
+            timerSecs += 1;
+            hudTimer.textContent = fmtTime(timerSecs);
+          }
+        }, 1000);
       }
 
-      btnPrev.addEventListener("click", () => go(-1));
-      btnNext.addEventListener("click", () => go(1));
+      function togglePresenterHud() {
+        hudOpen = !hudOpen;
+        presenterHud.hidden = !hudOpen;
+        btnPresent.setAttribute("aria-pressed", String(hudOpen));
+        if (hudOpen && !timerHandle) startHudTimer();
+        renderSlide(false);
+      }
+
+      function openPresenterView() {
+        // Attempt synced dual-window Presenter Console; fall back to in-window HUD under strict sandbox CSP
+        try {
+          if (presenterWin && !presenterWin.closed) {
+            presenterWin.focus();
+            broadcastState();
+            return;
+          }
+          const win = window.open("", "slides-presenter-" + DECK_ID, "width=1120,height=720");
+          if (win && !win.closed && win.document) {
+            presenterWin = win;
+            const styleEl = document.querySelector("style");
+            const cssText = styleEl ? styleEl.textContent : "";
+            win.document.open();
+            win.document.write(
+              '<!doctype html><html><head><meta charset="utf-8"><title>Presenter · ' + esc(DECK_TITLE) + '</title>' +
+              '<style>' + cssText +
+              'body{background:#0b0c10;color:#e5e7eb;overflow:hidden;}' +
+              '.p-shell{display:grid;grid-template-columns:1.35fr 0.9fr;grid-template-rows:48px 1fr;height:100vh;gap:14px;padding:14px;box-sizing:border-box;}' +
+              '.p-top{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid rgba(255,255,255,0.12);padding-bottom:8px;}' +
+              '.p-col{display:flex;flex-direction:column;gap:12px;min-height:0;}' +
+              '.p-frame{width:100%;aspect-ratio:16/9;position:relative;overflow:hidden;border-radius:8px;border:1px solid rgba(255,255,255,0.16);background:#000;}' +
+              '.p-scaler{position:absolute;top:0;left:0;transform-origin:top left;}' +
+              '.p-notes{flex:1;overflow:auto;padding:14px;border-radius:8px;background:rgba(255,255,255,0.06);font-size:17px;line-height:1.6;white-space:pre-wrap;}' +
+              '.p-timer{font-family:"IBM Plex Mono",monospace;font-size:22px;font-weight:600;}' +
+              '</style></head><body><div class="p-shell">' +
+              '<div class="p-top"><div style="font-weight:600">' + esc(DECK_TITLE) + ' · <span id="p-cnt"></span></div>' +
+              '<div style="display:flex;align-items:center;gap:10px;"><span class="p-timer" id="p-tm">00:00</span>' +
+              '<button class="ctrl-btn" id="p-pause">Pause</button><button class="ctrl-btn" id="p-reset">Reset</button>' +
+              '<button class="ctrl-btn" id="p-prev">← Prev</button><button class="ctrl-btn" id="p-next">Next →</button></div></div>' +
+              '<div class="p-col"><div style="font-size:11px;opacity:.65;text-transform:uppercase;letter-spacing:.08em">Current Slide</div>' +
+              '<div class="p-frame" id="p-cur-f"><div class="p-scaler" id="p-cur-s"><div class="sl-canvas" id="p-cur-c" data-philosophy="' + PHILOSOPHY + '"></div></div></div>' +
+              '<div style="font-size:11px;opacity:.65;text-transform:uppercase;letter-spacing:.08em">Speaker Notes</div>' +
+              '<div class="p-notes" id="p-notes"></div></div>' +
+              '<div class="p-col"><div style="font-size:11px;opacity:.65;text-transform:uppercase;letter-spacing:.08em">Next Slide</div>' +
+              '<div class="p-frame" id="p-nxt-f"><div class="p-scaler" id="p-nxt-s"><div class="sl-canvas" id="p-nxt-c" data-philosophy="' + PHILOSOPHY + '" data-static="1"></div></div></div></div>' +
+              '</div></body></html>'
+            );
+            win.document.close();
+
+            let pSec = 0, pRun = true;
+            const pCurF = win.document.getElementById("p-cur-f");
+            const pCurS = win.document.getElementById("p-cur-s");
+            const pCurC = win.document.getElementById("p-cur-c");
+            const pNxtF = win.document.getElementById("p-nxt-f");
+            const pNxtS = win.document.getElementById("p-nxt-s");
+            const pNxtC = win.document.getElementById("p-nxt-c");
+            const pNotes = win.document.getElementById("p-notes");
+            const pCnt = win.document.getElementById("p-cnt");
+            const pTm = win.document.getElementById("p-tm");
+
+            const syncPopup = () => {
+              if (!win || win.closed) return;
+              const it = slides[current] || { html: "", notes: "", maxStep: 0 };
+              const nx = slides[current + 1];
+              pCurC.innerHTML = it.html;
+              pCurC.querySelectorAll("[data-step]").forEach((el) => {
+                const r = parseInt(el.getAttribute("data-step") || "0", 10);
+                el.classList.toggle("sl-step-hidden", r > step);
+              });
+              pNxtC.innerHTML = nx ? nx.html : '<div style="display:flex;align-items:center;justify-content:center;height:100%;font-size:28px;opacity:0.5;">End of deck</div>';
+              pNotes.textContent = it.notes && it.notes.trim() ? it.notes : "(No speaker notes for this slide)";
+              pCnt.textContent = (current + 1) + " / " + slides.length + (it.maxStep ? " (step " + step + "/" + it.maxStep + ")" : "");
+              pCurS.style.transform = "scale(" + ((pCurF.clientWidth || 500) / SLIDE_W) + ")";
+              pNxtS.style.transform = "scale(" + ((pNxtF.clientWidth || 320) / SLIDE_W) + ")";
+            };
+
+            win.document.getElementById("p-prev").onclick = () => { advance(-1, false); syncPopup(); };
+            win.document.getElementById("p-next").onclick = () => { advance(1, false); syncPopup(); };
+            win.document.getElementById("p-pause").onclick = (e) => { pRun = !pRun; e.target.textContent = pRun ? "Pause" : "Resume"; };
+            win.document.getElementById("p-reset").onclick = () => { pSec = 0; pTm.textContent = "00:00"; };
+            win.addEventListener("keydown", (e) => {
+              if (e.key === "ArrowRight" || e.key === " ") { e.preventDefault(); advance(1, e.shiftKey); syncPopup(); }
+              else if (e.key === "ArrowLeft") { e.preventDefault(); advance(-1, e.shiftKey); syncPopup(); }
+            });
+            win.addEventListener("resize", syncPopup);
+            win.addEventListener("message", syncPopup);
+            const iv = win.setInterval(() => {
+              if (win.closed) { clearInterval(iv); return; }
+              if (pRun) { pSec += 1; pTm.textContent = fmtTime(pSec); }
+            }, 1000);
+            syncPopup();
+            return;
+          }
+        } catch (_) {}
+        togglePresenterHud();
+      }
+
+      btnPrev.addEventListener("click", (e) => advance(-1, e.shiftKey));
+      btnNext.addEventListener("click", (e) => advance(1, e.shiftKey));
       btnGrid.addEventListener("click", () => {
         gridOpen = !gridOpen;
         gridView.hidden = !gridOpen;
@@ -2361,7 +2684,16 @@ export function exportStandaloneHtml(deck: DeckRecord): string {
       });
       btnNotes.addEventListener("click", () => {
         notesOpen = !notesOpen;
-        renderSlide();
+        renderSlide(false);
+      });
+      btnPresent.addEventListener("click", openPresenterView);
+      hudPause.addEventListener("click", () => {
+        timerRunning = !timerRunning;
+        hudPause.textContent = timerRunning ? "Pause" : "Resume";
+      });
+      hudReset.addEventListener("click", () => {
+        timerSecs = 0;
+        hudTimer.textContent = "00:00";
       });
       btnFs.addEventListener("click", () => {
         try {
@@ -2377,15 +2709,15 @@ export function exportStandaloneHtml(deck: DeckRecord): string {
         if (e.key === "ArrowRight" || e.key === " " || e.key === "PageDown") {
           e.preventDefault();
           if (gridOpen) { gridOpen = false; gridView.hidden = true; }
-          go(1);
+          advance(1, e.shiftKey);
         } else if (e.key === "ArrowLeft" || e.key === "PageUp") {
           e.preventDefault();
           if (gridOpen) { gridOpen = false; gridView.hidden = true; }
-          go(-1);
+          advance(-1, e.shiftKey);
         } else if (e.key === "Home") {
-          current = 0; renderSlide();
+          setPosition(0, 0, true);
         } else if (e.key === "End") {
-          current = Math.max(0, slides.length - 1); renderSlide();
+          setPosition(Math.max(0, slides.length - 1), 0, true);
         } else if (e.key === "g" || e.key === "G") {
           gridOpen = !gridOpen;
           gridView.hidden = !gridOpen;
@@ -2395,7 +2727,9 @@ export function exportStandaloneHtml(deck: DeckRecord): string {
           gridView.hidden = true;
         } else if (e.key === "n" || e.key === "N") {
           notesOpen = !notesOpen;
-          renderSlide();
+          renderSlide(false);
+        } else if (e.key === "p" || e.key === "P") {
+          openPresenterView();
         } else if (e.key === "f" || e.key === "F") {
           btnFs.click();
         }
@@ -2410,7 +2744,7 @@ export function exportStandaloneHtml(deck: DeckRecord): string {
         window.addEventListener("resize", fitStage);
       }
 
-      renderSlide();
+      renderSlide(false);
     })();
   </script>
 </body>

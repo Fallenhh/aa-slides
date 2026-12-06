@@ -8,6 +8,7 @@ import {
   SLIDE_HEIGHT,
   SLIDE_WIDTH,
   escapeHtml,
+  getSlideMaxStep,
   renderSlideInnerHtml,
 } from "./renderer.js";
 import {
@@ -26,8 +27,11 @@ interface AppState {
   decks: DeckSummary[];
   publishers: PublisherInfo[];
   current: number;
+  step: number;
+  lastRenderedKey: string;
   gridOpen: boolean;
   notesOpen: boolean;
+  exportMenuOpen: boolean;
   loading: boolean;
   loadingTitle: string;
   busyPublisherId: string | null;
@@ -41,8 +45,11 @@ const state: AppState = {
   decks: [],
   publishers: [],
   current: 0,
+  step: 0,
+  lastRenderedKey: "",
   gridOpen: false,
   notesOpen: false,
+  exportMenuOpen: false,
   loading: true,
   loadingTitle: "",
   busyPublisherId: null,
@@ -51,7 +58,7 @@ const state: AppState = {
   hostContext: undefined,
 };
 
-const app = new App({ name: "aa-slides", version: "0.3.0" }, {});
+const app = new App({ name: "aa-slides", version: "0.4.0" }, {});
 
 // DOM elements
 const shellEl = document.getElementById("app-shell") as HTMLElement;
@@ -60,7 +67,9 @@ const deckTitleEl = document.getElementById("deck-title") as HTMLElement;
 const philosophyBadge = document.getElementById("philosophy-badge") as HTMLElement;
 const btnGrid = document.getElementById("btn-grid") as HTMLButtonElement;
 const btnNotes = document.getElementById("btn-notes") as HTMLButtonElement;
-const btnExportLocal = document.getElementById("btn-export-local") as HTMLButtonElement;
+const exportDropdown = document.getElementById("export-dropdown") as HTMLElement;
+const btnExportToggle = document.getElementById("btn-export-toggle") as HTMLButtonElement;
+const exportMenu = document.getElementById("export-menu") as HTMLElement;
 const btnPublishRemote = document.getElementById("btn-publish-remote") as HTMLButtonElement;
 const btnOpenLink = document.getElementById("btn-open-link") as HTMLButtonElement;
 const stageWrap = document.getElementById("stage-wrap") as HTMLElement;
@@ -90,8 +99,15 @@ function getActiveRemotePublisher(): PublisherInfo | undefined {
   return state.publishers.find((p) => p.kind === "remote" && p.available);
 }
 
-function getLocalPublisher(): PublisherInfo | undefined {
-  return state.publishers.find((p) => p.kind === "local" && p.available);
+function getLocalPublishers(): PublisherInfo[] {
+  return state.publishers.filter((p) => p.kind === "local");
+}
+
+function applySteps(): void {
+  slideCanvas.querySelectorAll("[data-step]").forEach((el) => {
+    const req = parseInt(el.getAttribute("data-step") || "0", 10);
+    el.classList.toggle("sl-step-hidden", req > state.step);
+  });
 }
 
 function isFixedViewportSurface(): boolean {
@@ -152,7 +168,7 @@ function renderGrid(): void {
         <button type="button" class="thumb-card${activeCls}" data-idx="${idx}">
           <div class="thumb-frame">
             <div class="thumb-scaler">
-              <div class="sl-canvas" data-philosophy="${phil}">${inner}</div>
+              <div class="sl-canvas" data-philosophy="${phil}" data-static="1">${inner}</div>
             </div>
           </div>
           <div class="thumb-meta">
@@ -174,6 +190,7 @@ function renderGrid(): void {
       }
       card.addEventListener("click", () => {
         state.current = Number(card.dataset.idx);
+        state.step = 0;
         state.gridOpen = false;
         render();
       });
@@ -203,20 +220,41 @@ function renderDeckSelector(): void {
 
 function renderPublisherControls(deck: DeckRecord | null, hasDeck: boolean): void {
   const remotePub = getActiveRemotePublisher();
-  const localPub = getLocalPublisher();
+  const localPubs = getLocalPublishers();
   const isBusy = state.busyPublisherId !== null;
+  const busyLocal = localPubs.find((p) => p.id === state.busyPublisherId);
 
-  // Local HTML export button (always available when local-html adapter is registered)
-  if (localPub) {
-    btnExportLocal.hidden = false;
-    btnExportLocal.disabled = !hasDeck || isBusy;
-    btnExportLocal.textContent =
-      state.busyPublisherId === localPub.id ? "Exporting…" : localPub.shortLabel;
+  if (localPubs.length > 0) {
+    exportDropdown.hidden = false;
+    btnExportToggle.disabled = !hasDeck || isBusy;
+    btnExportToggle.setAttribute("aria-expanded", String(state.exportMenuOpen));
+    btnExportToggle.textContent = busyLocal ? `Exporting ${busyLocal.shortLabel}…` : "Export ▾";
+
+    exportMenu.hidden = !state.exportMenuOpen;
+    if (state.exportMenuOpen) {
+      exportMenu.innerHTML = localPubs
+        .map((p) => {
+          const disabledAttr = p.available ? "" : " disabled";
+          const titleAttr = p.reason ? ` title="${escapeHtml(p.reason)}"` : ` title="${escapeHtml(p.name)}"`;
+          const hint = p.available ? "" : " (unavailable)";
+          return `<button type="button" class="menu-item" data-pub-id="${escapeHtml(p.id)}" data-pub-label="${escapeHtml(p.shortLabel)}"${disabledAttr}${titleAttr}>${escapeHtml(p.shortLabel)}${hint}</button>`;
+        })
+        .join("");
+
+      exportMenu.querySelectorAll<HTMLButtonElement>(".menu-item").forEach((item) => {
+        item.addEventListener("click", () => {
+          const pubId = item.dataset.pubId;
+          const label = item.dataset.pubLabel || pubId || "Export";
+          state.exportMenuOpen = false;
+          exportMenu.hidden = true;
+          if (pubId) void handlePublishVia(pubId, label);
+        });
+      });
+    }
   } else {
-    btnExportLocal.hidden = true;
+    exportDropdown.hidden = true;
   }
 
-  // Optional remote publisher button (dynamically surfaced only when probed available)
   if (remotePub) {
     const existingRemote = deck?.publications?.[remotePub.id];
     btnPublishRemote.hidden = false;
@@ -233,7 +271,6 @@ function renderPublisherControls(deck: DeckRecord | null, hasDeck: boolean): voi
     btnPublishRemote.hidden = true;
   }
 
-  // Clickable remote permalink pill (if published to any remote adapter)
   const primaryRemote = deck ? getPrimaryRemotePublication(deck) : undefined;
   if (primaryRemote?.url) {
     btnOpenLink.hidden = false;
@@ -296,6 +333,8 @@ function render(): void {
   emptyState.hidden = true;
   state.current = Math.max(0, Math.min(deck.slides.length - 1, state.current));
   const slide = deck.slides[state.current];
+  const maxStep = getSlideMaxStep(slide);
+  state.step = Math.max(0, Math.min(maxStep, state.step));
   const phil = normalizePhilosophy(deck.philosophy);
 
   if (state.gridOpen) {
@@ -305,20 +344,26 @@ function render(): void {
   } else {
     gridView.hidden = true;
     stageBox.hidden = false;
-    slideCanvas.dataset.philosophy = phil;
-    slideCanvas.innerHTML = renderSlideInnerHtml(
-      slide,
-      state.current,
-      deck.slides.length,
-      deck,
-    );
+    const renderKey = `${deck.id}:${deck.updatedAt}:${state.current}`;
+    if (state.lastRenderedKey !== renderKey) {
+      slideCanvas.dataset.philosophy = phil;
+      slideCanvas.innerHTML = renderSlideInnerHtml(
+        slide,
+        state.current,
+        deck.slides.length,
+        deck,
+      );
+      state.lastRenderedKey = renderKey;
+    }
+    applySteps();
   }
 
   const total = deck.slides.length;
-  counterEl.textContent = `${state.current + 1} / ${total}`;
+  counterEl.textContent =
+    `${state.current + 1} / ${total}` + (maxStep > 0 ? ` (${state.step}/${maxStep})` : "");
   progressFill.style.width = `${((state.current + 1) / total) * 100}%`;
-  btnPrev.disabled = state.current <= 0;
-  btnNext.disabled = state.current >= total - 1;
+  btnPrev.disabled = state.current <= 0 && state.step <= 0;
+  btnNext.disabled = state.current >= total - 1 && state.step >= maxStep;
 
   const hasNotes = Boolean(slide.notes && slide.notes.trim());
   btnNotes.hidden = !hasNotes;
@@ -352,10 +397,13 @@ function applyPayload(payload: ViewerPayload | undefined): void {
   if ("deck" in payload) {
     const prevDeckId = state.deck?.id;
     state.deck = payload.deck ?? null;
+    state.lastRenderedKey = "";
     if (typeof payload.initialSlide === "number") {
       state.current = payload.initialSlide;
+      state.step = 0;
     } else if (prevDeckId !== state.deck?.id) {
       state.current = 0;
+      state.step = 0;
     }
     state.gridOpen = false;
   }
@@ -365,12 +413,34 @@ function applyPayload(payload: ViewerPayload | undefined): void {
   render();
 }
 
-function go(delta: number): void {
+function advance(delta: number, skipSteps = false): void {
   if (!state.deck) return;
-  const next = Math.max(0, Math.min(state.deck.slides.length - 1, state.current + delta));
-  if (next !== state.current) {
-    state.current = next;
-    render();
+  const slide = state.deck.slides[state.current];
+  const curMax = slide ? getSlideMaxStep(slide) : 0;
+
+  if (delta > 0) {
+    if (!skipSteps && state.step < curMax) {
+      state.step += 1;
+      render();
+      return;
+    }
+    if (state.current < state.deck.slides.length - 1) {
+      state.current += 1;
+      state.step = 0;
+      render();
+    }
+  } else if (delta < 0) {
+    if (!skipSteps && state.step > 0) {
+      state.step -= 1;
+      render();
+      return;
+    }
+    if (state.current > 0) {
+      state.current -= 1;
+      const prevSlide = state.deck.slides[state.current];
+      state.step = skipSteps ? 0 : getSlideMaxStep(prevSlide);
+      render();
+    }
   }
 }
 
@@ -404,7 +474,7 @@ async function handlePublishVia(publisherId: string, label: string): Promise<voi
       const errMsg =
         res.content?.[0] && "text" in res.content[0]
           ? res.content[0].text
-          : "Publish failed";
+          : "Export/Publish failed";
       setStatus(errMsg, "err");
     } else {
       const sc = res.structuredContent as
@@ -418,11 +488,15 @@ async function handlePublishVia(publisherId: string, label: string): Promise<voi
       if (sc?.deck) state.deck = sc.deck;
       if (sc?.decks) state.decks = sc.decks;
       if (sc?.publishers) state.publishers = sc.publishers;
-      const dest = sc?.publication?.url || sc?.publication?.filePath || label;
-      setStatus(
-        sc?.publication?.url ? `Published: ${dest}` : `Exported: ${dest}`,
-        "ok",
-      );
+      const pub = sc?.publication;
+      if (pub?.url) {
+        setStatus(`Published: ${pub.url}`, "ok");
+      } else if (pub?.filePath) {
+        const shortPath = pub.filePath.replace(/^\/Users\/[^/]+/, "~");
+        setStatus(`Saved: ${shortPath}`, "ok");
+      } else {
+        setStatus(`${label} complete`, "ok");
+      }
     }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
@@ -458,22 +532,31 @@ function applyHostContext(ctx: McpUiHostContext | undefined): void {
 }
 
 // Event listeners
-btnPrev.addEventListener("click", () => go(-1));
-btnNext.addEventListener("click", () => go(1));
+btnPrev.addEventListener("click", (e) => advance(-1, e.shiftKey));
+btnNext.addEventListener("click", (e) => advance(1, e.shiftKey));
 btnGrid.addEventListener("click", () => {
   state.gridOpen = !state.gridOpen;
+  state.exportMenuOpen = false;
   render();
 });
 btnNotes.addEventListener("click", () => {
   state.notesOpen = !state.notesOpen;
   render();
 });
-btnExportLocal.addEventListener("click", () => {
-  const localPub = getLocalPublisher();
-  if (localPub) void handlePublishVia(localPub.id, localPub.shortLabel);
+btnExportToggle.addEventListener("click", (e) => {
+  e.stopPropagation();
+  state.exportMenuOpen = !state.exportMenuOpen;
+  render();
+});
+document.addEventListener("click", (e) => {
+  if (state.exportMenuOpen && !exportDropdown.contains(e.target as Node)) {
+    state.exportMenuOpen = false;
+    render();
+  }
 });
 btnPublishRemote.addEventListener("click", () => {
   const remotePub = getActiveRemotePublisher();
+  state.exportMenuOpen = false;
   if (remotePub) void handlePublishVia(remotePub.id, remotePub.shortLabel);
 });
 btnOpenLink.addEventListener("click", () => {
@@ -490,7 +573,7 @@ btnSample.addEventListener("click", () => {
     content: [
       {
         type: "text",
-        text: "Use aa-slides with the systems-keynote philosophy to create a crisp 5-slide architecture deck.",
+        text: "Use aa-slides with the systems-keynote philosophy to create a crisp 5-slide architecture deck with progressive steps and a declarative chart.",
       },
     ],
   });
@@ -507,25 +590,32 @@ window.addEventListener("keydown", (e) => {
   if (e.key === "ArrowRight" || e.key === " " || e.key === "PageDown") {
     e.preventDefault();
     if (state.gridOpen) state.gridOpen = false;
-    go(1);
+    advance(1, e.shiftKey);
   } else if (e.key === "ArrowLeft" || e.key === "PageUp") {
     e.preventDefault();
     if (state.gridOpen) state.gridOpen = false;
-    go(-1);
+    advance(-1, e.shiftKey);
   } else if (e.key === "Home") {
     state.current = 0;
+    state.step = 0;
     render();
   } else if (e.key === "End" && state.deck) {
     state.current = Math.max(0, state.deck.slides.length - 1);
+    state.step = 0;
     render();
   } else if (e.key === "g" || e.key === "G") {
     if (state.deck) {
       state.gridOpen = !state.gridOpen;
       render();
     }
-  } else if (e.key === "Escape" && state.gridOpen) {
-    state.gridOpen = false;
-    render();
+  } else if (e.key === "Escape") {
+    if (state.exportMenuOpen) {
+      state.exportMenuOpen = false;
+      render();
+    } else if (state.gridOpen) {
+      state.gridOpen = false;
+      render();
+    }
   } else if (e.key === "n" || e.key === "N") {
     state.notesOpen = !state.notesOpen;
     render();

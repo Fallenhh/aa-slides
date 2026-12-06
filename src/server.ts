@@ -11,13 +11,18 @@ import {
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
+import { lintDeck } from "./linter.js";
 import { createAgentArtifactsPublisher } from "./publishers/agent-artifacts.js";
+import { createImagesPublisher } from "./publishers/images.js";
 import { createLocalHtmlPublisher } from "./publishers/local-html.js";
+import { createPdfPublisher } from "./publishers/pdf.js";
+import { createPptxPublisher } from "./publishers/pptx.js";
 import { PublisherRegistry } from "./publishers/registry.js";
 import { exportStandaloneHtml } from "./renderer.js";
 import {
   type DeckRecord,
   type DeckSummary,
+  type DeckWarning,
   PHILOSOPHIES,
   PHILOSOPHY_IDS,
   type PhilosophyId,
@@ -52,12 +57,14 @@ function parseDataDir(): string {
 
 const DATA_DIR = parseDataDir();
 const DECKS_DIR = path.join(DATA_DIR, "decks");
-const EXPORTS_DIR = path.join(DATA_DIR, "exports");
 
-// Pluggable publisher adapters — core server has zero hardcoded hosting logic
+// Pluggable publisher & exporter adapters — core server stays completely host-agnostic
 const publisherRegistry = new PublisherRegistry([
   createAgentArtifactsPublisher(),
-  createLocalHtmlPublisher(EXPORTS_DIR),
+  createLocalHtmlPublisher(),
+  createPdfPublisher(),
+  createImagesPublisher(),
+  createPptxPublisher(),
 ]);
 
 async function ensureDecksDir(): Promise<void> {
@@ -83,7 +90,6 @@ function hydrateDeck(raw: unknown): DeckRecord | null {
         : undefined,
   );
 
-  // Hydrate generic publications map, transparently migrating legacy v1/v2 `published` field
   const publications: Record<string, PublicationRecord> = {};
   if (obj.publications && typeof obj.publications === "object" && !Array.isArray(obj.publications)) {
     for (const [k, v] of Object.entries(obj.publications as Record<string, unknown>)) {
@@ -106,8 +112,7 @@ function hydrateDeck(raw: unknown): DeckRecord | null {
         id: String(legacy.id || legacy.slug),
         slug: legacy.slug,
         url: legacy.url,
-        visibility:
-          legacy.visibility === "published" ? "published" : "unlisted",
+        visibility: legacy.visibility === "published" ? "published" : "unlisted",
         publishedAt:
           typeof legacy.publishedAt === "string"
             ? legacy.publishedAt
@@ -177,7 +182,16 @@ async function loadViewerHtml(): Promise<string> {
   return fs.readFile(htmlPath, "utf-8");
 }
 
-function buildTextSummary(deck: DeckRecord, prefix: string): string {
+function formatWarnings(warnings: DeckWarning[]): string {
+  if (!warnings.length) return "";
+  const lines = warnings.map(
+    (w) =>
+      `  - [${w.severity.toUpperCase()}] Slide ${w.slideIndex + 1} ("${w.slideTitle}") [${w.rule}]: ${w.message}`,
+  );
+  return `\n- Quality hints (${warnings.length}):\n${lines.join("\n")}`;
+}
+
+function buildTextSummary(deck: DeckRecord, prefix: string, warnings: DeckWarning[] = []): string {
   const meta = PHILOSOPHIES[deck.philosophy];
   const lines = [
     `${prefix}: "${deck.title}"`,
@@ -186,12 +200,14 @@ function buildTextSummary(deck: DeckRecord, prefix: string): string {
   ];
   for (const pub of Object.values(deck.publications)) {
     const target = pub.url || pub.filePath || pub.id;
-    lines.push(`- Published [${pub.provider}]: ${target}${pub.visibility ? ` (${pub.visibility})` : ""}`);
+    lines.push(
+      `- Output [${pub.provider}]: ${target}${pub.visibility ? ` (${pub.visibility})` : ""}`,
+    );
   }
   lines.push(
     `- Outline: ${deck.slides.map((s, i) => `${i + 1}. [${s.layout}] ${s.title}`).join(" | ")}`,
   );
-  return lines.join("\n");
+  return lines.join("\n") + formatWarnings(warnings);
 }
 
 function makeViewerResponse(
@@ -206,7 +222,7 @@ function makeViewerResponse(
 
 const server = new McpServer({
   name: "aa-slides",
-  version: "0.3.0",
+  version: "0.4.0",
 });
 
 // 1. Register the self-contained MCP App HTML resource
@@ -216,7 +232,7 @@ registerAppResource(
   APP_URI,
   {
     description:
-      "Interactive 16:9 slide deck viewer with locked presentation philosophies and pluggable export/publish adapters.",
+      "Interactive 16:9 slide deck viewer with locked presentation philosophies, step animations, declarative charts, and pluggable export/publish adapters.",
     _meta: {
       ui: {
         prefersBorder: false,
@@ -239,14 +255,14 @@ registerAppResource(
   }),
 );
 
-// 2. create_deck — creates/updates a slide deck under a locked presentation philosophy
+// 2. create_deck — creates/updates a slide deck under a locked philosophy with soft lint hints
 registerAppTool(
   server,
   "create_deck",
   {
     title: "Create Slide Deck",
     description:
-      "Generate and save a 16:9 slide deck under ONE immutable presentation philosophy (claude-editorial, systems-keynote, apple-keynote, swiss-pyramid, karpathy-whiteboard). Once created, the deck's philosophy is permanently locked and cannot be switched.",
+      "Generate and save a 16:9 slide deck under ONE immutable presentation philosophy (claude-editorial, systems-keynote, apple-keynote, swiss-pyramid, karpathy-whiteboard). Supports progressive in-slide steps, declarative SVG charts, inline SVG schematics, and soft density/philosophy lint hints. Once created, philosophy is permanently locked.",
     inputSchema: {
       title: z.string().min(1).describe("Presentation title"),
       subtitle: z.string().optional().describe("Optional deck subtitle"),
@@ -271,11 +287,13 @@ registerAppTool(
       publish: z
         .boolean()
         .optional()
-        .describe("If true, immediately publish/export using the selected or default publisher adapter"),
+        .describe("If true, immediately publish/export using the selected or default adapter"),
       publisher: z
         .string()
         .optional()
-        .describe("Publisher adapter ID when publish=true (e.g. 'agent-artifacts' or 'local-html'; defaults to first available remote publisher, else 'local-html')"),
+        .describe(
+          "Publisher/exporter ID when publish=true: 'agent-artifacts' | 'local-html' | 'export-pdf' | 'export-images' | 'export-pptx'",
+        ),
       visibility: z
         .enum(["unlisted", "published"])
         .optional()
@@ -287,7 +305,7 @@ registerAppTool(
       outputPath: z
         .string()
         .optional()
-        .describe("Optional file/directory path for 'local-html' publisher"),
+        .describe("Optional output file or directory path for local exporters"),
     },
     _meta: {
       ui: {
@@ -340,6 +358,8 @@ registerAppTool(
 
     await saveDeck(deck);
 
+    const warnings = lintDeck(deck);
+
     let publishNote = "";
     if (args.publish) {
       const { adapter } = await publisherRegistry.resolve(args.publisher);
@@ -352,7 +372,7 @@ registerAppTool(
       deck.publications[adapter.id] = record;
       deck.updatedAt = new Date().toISOString();
       await saveDeck(deck);
-      publishNote = `\nPublished via ${adapter.id}: ${record.url || record.filePath}`;
+      publishNote = `\nExported/Published via ${adapter.id}: ${record.url || record.filePath}`;
     }
 
     const [decks, publishers] = await Promise.all([
@@ -360,13 +380,14 @@ registerAppTool(
       publisherRegistry.probeAll(),
     ]);
     const text =
-      buildTextSummary(deck, existing ? "Updated slide deck" : "Created slide deck") +
+      buildTextSummary(deck, existing ? "Updated slide deck" : "Created slide deck", warnings) +
       publishNote;
 
     return makeViewerResponse(text, {
       deck,
       decks,
       publishers,
+      warnings,
       initialSlide: 0,
     });
   },
@@ -444,23 +465,25 @@ registerAppTool(
   },
 );
 
-// 4. publish_deck — publish or export a deck via a pluggable publisher adapter
+// 4. publish_deck — publish or export a deck via any registered publisher/exporter adapter
 registerAppTool(
   server,
   "publish_deck",
   {
     title: "Publish or Export Slide Deck",
     description:
-      "Export a saved slide deck as a self-contained HTML presentation via a pluggable publisher adapter ('agent-artifacts' when configured, or built-in 'local-html'). Defaults to the first available remote publisher, falling back to 'local-html'.",
+      "Publish or export a saved slide deck via a pluggable adapter: 'agent-artifacts' (auto-detected remote host), 'local-html' (standalone HTML with Presenter View), 'export-pdf' (16:9 vector PDF), 'export-images' (2x 1920x1080 PNGs + overview-grid.png), or 'export-pptx' (hybrid editable PowerPoint). Local exports default to ~/Downloads/aa-slides/<deck-id>/.",
     inputSchema: {
       deckId: z
         .string()
         .optional()
-        .describe("Deck ID to publish (defaults to most recent deck)"),
+        .describe("Deck ID to publish/export (defaults to most recent deck)"),
       publisher: z
         .string()
         .optional()
-        .describe("Publisher adapter ID: 'agent-artifacts' | 'local-html' (optional; auto-selects best available)"),
+        .describe(
+          "Adapter ID: 'agent-artifacts' | 'local-html' | 'export-pdf' | 'export-images' | 'export-pptx' (optional; defaults to first available remote publisher, else 'local-html')",
+        ),
       slug: z.string().optional().describe("Optional custom URL slug (for remote publishers)"),
       visibility: z
         .enum(["unlisted", "published"])
@@ -473,7 +496,7 @@ registerAppTool(
       outputPath: z
         .string()
         .optional()
-        .describe("Optional output file or directory path when publisher='local-html'"),
+        .describe("Optional file or directory path for local exporters (defaults to ~/Downloads/aa-slides/<deck-id>/)"),
     },
     _meta: {
       ui: {
@@ -518,11 +541,15 @@ registerAppTool(
       ]);
 
       const destination = record.url || record.filePath || record.id;
+      const filesNote =
+        record.files && record.files.length > 1
+          ? ` (${record.files.length} files, overview: ${record.filePath})`
+          : "";
       return {
         content: [
           {
             type: "text",
-            text: `Published "${deck.title}" via ${adapter.id}: ${destination} (philosophy=${deck.philosophy}${
+            text: `Exported/Published "${deck.title}" via ${adapter.id}: ${destination}${filesNote} (philosophy=${deck.philosophy}${
               record.visibility ? `, visibility=${record.visibility}` : ""
             })`,
           },
@@ -544,14 +571,14 @@ registerAppTool(
   },
 );
 
-// 5. list_decks — inspect saved local slide decks & available publishers
+// 5. list_decks — inspect saved local slide decks & available adapters
 registerAppTool(
   server,
   "list_decks",
   {
     title: "List Slide Decks",
     description:
-      "List all locally saved slide decks, their locked philosophy, publications, and available publisher adapters.",
+      "List all locally saved slide decks, their locked philosophy, publications/exports, and probed adapter availability.",
     inputSchema: {},
     _meta: {
       ui: {
@@ -583,7 +610,7 @@ registerAppTool(
       .join("\n");
 
     return {
-      content: [{ type: "text", text: `${deckLines}\n\nPublishers:\n${pubLines}` }],
+      content: [{ type: "text", text: `${deckLines}\n\nPublishers & Exporters:\n${pubLines}` }],
       structuredContent: { decks, publishers } as unknown as Record<string, unknown>,
     };
   },

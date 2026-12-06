@@ -1,88 +1,86 @@
 ---
 name: aa-slides
 description: >-
-  Generate, preview, and publish 16:9 slide decks inside Antigravity using the
-  `aa-slides` MCP App plugin, built around 5 immutable presentation philosophies
+  Generate, preview, animate, and export 16:9 slide decks inside Antigravity using
+  the `aa-slides` MCP App plugin, built around 5 immutable presentation philosophies
   (`claude-editorial`, `systems-keynote`, `apple-keynote`, `swiss-pyramid`,
-  `karpathy-whiteboard`) with inline SVG schematics and pluggable export/publish
-  adapters (local HTML + optional Agent Artifacts). Use whenever the user asks to
-  create slides, a keynote, a pitch deck, a technical presentation, or export/publish slides.
+  `karpathy-whiteboard`), 3-layer philosophy-native motion, declarative SVG charts,
+  inline SVG schematics, Presenter View, and pluggable exporters (HTML, PDF,
+  2x PNG + Overview Grid, Hybrid Editable PPTX, and optional Agent Artifacts).
+  Use whenever the user asks to create slides, a keynote, a pitch deck, a technical
+  presentation, or export/publish slides.
 ---
 
-# Agent Artifacts Slides (`aa-slides` v0.2)
+# Slides Plugin (`aa-slides` v0.4)
 
-A slide **philosophy** is NOT a color skin — it governs headline grammar, information density, layout vocabulary, diagram style, and pacing.
+A slide **philosophy** is NOT a color skin — it governs headline grammar, information density, layout vocabulary, chart/diagram style, and motion cadence.
 
 > **Immutable Philosophy Rule**: Commit to ONE `philosophy` before calling `create_deck`. Once a deck is created, its `philosophy` is **permanently locked** (no runtime switcher, and `create_deck` rejects changing `philosophy` on an existing `deckId`). To use a different philosophy, create a new deck.
 
 ## 1. Choose the Right Philosophy Upfront
 
-| `philosophy` | Archetype | When to Pick It |
-| :--- | :--- | :--- |
-| **`claude-editorial`** *(default)* | Anthropic Artifacts / `pptx` craft | General tech & product decks, research overviews, polished everyday briefings |
-| **`systems-keynote`** | SGLang Summit (Banghua Zhu) | AI infra, systems launches, benchmarks, open-source ecosystem keynotes |
-| **`apple-keynote`** | Steve Jobs Billboard + Bento Grid | Product launches, vision keynotes, major feature announcements |
-| **`swiss-pyramid`** | McKinsey/BCG Action-Title × Swiss Grid | Architecture trade-offs, strategy memos, RFCs meant to be read asynchronously |
-| **`karpathy-whiteboard`** | Karpathy First-Principles Teaching | Tutorials, ML/algorithm internals, step-by-step mental models & code intuition |
+| `philosophy` | Archetype | Motion Cadence | When to Pick It |
+| :--- | :--- | :--- | :--- |
+| **`claude-editorial`** *(default)* | Anthropic Artifacts / `pptx` craft | 180ms calm fade-rise | General tech & product decks, research overviews |
+| **`systems-keynote`** | SGLang Summit (Banghua Zhu) | 180ms rise + `sl-flow` SVG pulse | AI infra, systems launches, benchmarks, summit keynotes |
+| **`apple-keynote`** | Steve Jobs Billboard + Bento Grid | 240ms cross-fade + micro-scale | Product launches, vision keynotes, major feature reveals |
+| **`swiss-pyramid`** | McKinsey/BCG Action-Title × Swiss Grid | 70ms crisp cut (zero jitter) | Architecture trade-offs, strategy memos, async Slidedocs |
+| **`karpathy-whiteboard`** | Karpathy First-Principles Teaching | 160ms step shift + `sl-flow` | Tutorials, ML/algorithm internals, code intuition |
 
 ---
 
 ## 2. Philosophy Authoring Contracts
 
-Follow the contract for the chosen philosophy **strictly** — do not drop generic bullet lists into every deck.
+Follow the contract for the chosen philosophy strictly — `create_deck` runs a zero-latency static linter and returns soft `warnings[]` if word density, code lines, or philosophy anti-patterns are triggered.
 
 ### A. `claude-editorial`
-- **Cadence ("Sandwich")**: Always open with dark `cover` and close with dark `closing`; keep middle slides on warm ivory.
-- **Layouts**: Mix `modular-grid` (2×2 or 2×3 clean tiles), `two-column`, `metrics`, `diagram`, `table`, `code` — **never repeat the same layout back-to-back**.
-- **Density**: 30–60 words/slide; keep generous whitespace; put narration into `notes`.
+- **Cadence ("Sandwich")**: Open with dark `cover` and close with dark `closing`; middle slides on warm ivory.
+- **Layouts**: Mix `modular-grid`, `two-column`, `metrics`, `diagram`, `table`, `code` — never repeat the same layout back-to-back.
+- **Density**: 30–70 word units/slide; put narration into `notes`.
 
 ### B. `systems-keynote` (SGLang Summit Style)
 - **Golden Rule**: *Draw the system, never bullet points about the system.* Avoid `bullets` slides.
 - **Signature Layouts**:
-  - `cover` & `closing`: Horizon-glow obsidian bookends with crisp short title.
-  - `timeline`: Horizontal milestone axis with alternating top/bottom items (`milestones`) + optional solid vermilion `bookend` (`left` or `right`).
-  - `blueprint`: Top action title + `partner` label; left ~74% **inline `<svg>` architecture/memory/data-flow schematic**; right ~26% giant vermilion `heroMetric`; bottom single-line orange `takeaway`.
-  - `bento-poster`: Stacked matte dark rounded `tiles` (with compact `items`) on left + bold gradient `poster` (`kicker`, `title`, `badge`) on right.
-  - `metrics` (with left `svg` chart + right 2×2 numbered `metrics` using `index`).
-  - `diagram`: Full-canvas `<svg>` Pareto curve, radial ecosystem map, or `A ∞ B` system loop.
-  - `two-column`: Structured engineering postmortems using `columns[].sections` (`ISSUE` / `FIX` / `LONG TERM`).
-- **Color Discipline in `<svg>`**: Use matte dark fills `#121419` / `#1A1D24`, muted strokes `#383D47`, crisp `#F5F6F8` / `#9EA4B0` text, and **vermilion `#FF5A1F` exclusively for active compute, KV blocks, hot paths, or speedup highlights**.
+  - `cover` & `closing`: Horizon-glow obsidian bookends.
+  - `timeline`: Horizontal axis with alternating `milestones` + solid vermilion `bookend` (`left` or `right`).
+  - `blueprint`: Action title + `partner` label; left ~74% **inline `<svg>` schematic or declarative `chart`**; right ~26% giant vermilion `heroMetric`; bottom single-line orange `takeaway`.
+  - `bento-poster`: Left stacked matte dark rounded `tiles` (optionally staggered with `step: 1, 2` for Progressive Bento Reveal!) + right bold gradient `poster`.
+  - `metrics`: Left declarative `chart` (e.g. `stacked-bar`) + right 2×2 numbered `metrics` (`index`).
+  - `diagram`: Full-canvas `pareto` chart with jump callout (`6× improvement`) or `<svg>` loop/ecosystem diagram.
+  - `two-column`: Structured incident postmortems using `columns[].sections` (`ISSUE` / `FIX` / `LONG TERM`).
+- **Color Discipline in `<svg>`**: Matte dark fills `#121419` / `#1A1D24`, muted strokes `#383D47`, crisp `#FFFFFF` / `#9EA4B0` text, and **vermilion `#FF5A1F` exclusively for active compute / hot paths / KPI highlights**. Add `class="sl-flow"` on key data-flow paths for subtle ambient pulse.
 
 ### C. `apple-keynote`
 - **Golden Rule**: **Zero bullet lists.** Pass the 3-second Billboard Test.
-- **Signature Layouts**:
-  - `cover` & `closing`: Centered monumental statement on pitch black.
-  - `billboard`: 1 huge idea (`title` 2–7 words) or massive `heroMetric` (`value` + `label`) suspended in negative space.
-  - `rule-of-three`: Exactly 3 parallel `columns` (`kicker`, big `heading`, 1-line `body`).
-  - `bento`: 4–6 asymmetric rounded `tiles` (`span`: `"hero"` 2×2 for the flagship feature, `"wide"` 2×1, `"normal"` 1×1; set `accent: true` on at most 1 flagship tile).
+- **Signature Layouts**: `cover`, `billboard` (<= 20 words or giant `heroMetric`), `rule-of-three` (3 pillars, optionally `step: 1, 2`), `bento` (asymmetric `hero`/`wide`/`normal` rounded tiles), `closing`.
 
 ### D. `swiss-pyramid`
-- **Golden Rule**: Every content slide `title` MUST be a **complete-sentence Action Title ("So What?")** so reading only the titles tells the whole logical argument.
-- **Signature Layouts**: Borderless `two-column` & `modular-grid` (MECE buckets separated by hairlines, no box-itis), booktabs `table` with `highlightRow`, `diagram` exhibits, `source` citation line, and bottom `takeaway` kicker.
-- **Density**: 50–90 crisp words/slide (readable asynchronously as a Slidedoc).
+- **Golden Rule**: Every content slide `title` MUST be a **complete-sentence Action Title ("So What?")** so reading only the titles tells the complete argument.
+- **Signature Layouts**: Borderless `two-column` & `modular-grid` (hairlines, zero box-itis), booktabs `table`, declarative `chart` exhibits, `source` citations, bottom `takeaway`.
 
 ### E. `karpathy-whiteboard`
-- **Golden Rule**: Build intuition **one conceptual primitive per slide** — never dump the whole system on slide 1.
-- **Signature Layouts**: Progressive `diagram` (`<svg>` block/tensor schematics on light ground using cobalt `#1D4ED8`, ink `#1F242D`, amber `#B45309`, green `#15803D`), `code` walkthroughs with `codeCaption`, `two-column` (before vs. after mental model), and warm highlighter `takeaway` ("Key intuition: …").
+- **Golden Rule**: Build intuition **one conceptual primitive per slide** (or reveal sequentially via `step: 1, 2` / `data-step="1"` in `<svg>`).
+- **Signature Layouts**: Progressive `diagram` (`<svg>` or `chart` with cobalt `#1D4ED8`, ink `#1F242D`, amber `#B45309`, green `#15803D`), `code` walkthroughs, `two-column` comparisons, warm highlighter `takeaway`.
 
 ---
 
-## 3. Inline `<svg>` Schematic Guidelines (Zero External Deps, Strict CSP Safe)
+## 3. Progressive Steps, Declarative Charts & Inline SVG
 
-When crafting an inline `<svg>` for `blueprint`, `diagram`, `metrics`, or `cover`:
-- Always declare an explicit integer `viewBox` (e.g. `viewBox="0 0 640 340"` for `blueprint`, `viewBox="0 0 840 340"` for full `diagram`, `viewBox="0 0 460 320"` for `metrics` chart).
-- Use `font-family="IBM Plex Sans, -apple-system, sans-serif"` or `"IBM Plex Mono, monospace"` with readable font sizes (`11–16` in viewBox units) and ample padding so labels never clip or overlap boxes.
-- **Never** include `<script>`, `<foreignObject>`, `<style>`, `on*` handlers, or external URLs (all sanitized automatically).
-- Keep diagrams crisp and geometric: rounded rectangles (`rx="6"`), clean directional arrows (`<defs><marker ...>`), consistent spacing, and strict adherence to the locked philosophy's single accent color.
+- **In-Slide Steps (`step: 1, 2, ...`)**: Set `step` on `tiles`, `columns`, `metrics`, `milestones`, `heroMetric`, set `stepBullets: true`, or put `data-step="1"` on SVG `<g>` groups. Interactive viewers play steps on `→`/`Space` (`Shift+→` skips slide); thumbnails and all static exports (PDF/PNG/PPTX) always render the final complete state.
+- **Declarative Charts (`chart`)**: Prefer `chart` over hand-written SVG for quantitative data (`bar`, `stacked-bar`, `horizontal-bar`, `line`, `pareto`) with `annotations` for callouts & dashed speedup arrows. Automatically styled in the locked philosophy's exact palette.
+- **Inline `<svg>`**: Use for custom architectures, KV-cache pipelines, trees, and feedback loops. Always set explicit `viewBox` (e.g. `0 0 640 310`), use readable fonts (`IBM Plex Sans` / `IBM Plex Mono`), and never include `<script>` or external URLs.
 
 ---
 
-## 4. Tool Workflow & Pluggable Publishers
+## 4. Tools & Pluggable Export / Publish Adapters
 
-1. **`create_deck`**: Generate the deck under ONE chosen `philosophy` (renders inline in chat). Pass `deckId` to update slides in-place under the **same** locked philosophy.
-2. **`open_slides`**: Open or jump to a slide (`{ deckId, slideIndex }`) in the Antigravity side pane (`aux_pane`) or global **Slides** view.
-3. **`publish_deck`**: Export or publish a saved deck through the pluggable publisher registry:
-   - `publisher: "agent-artifacts"` — Auto-detected when the local `aa` CLI and credentials exist; publishes or updates in-place (default `unlisted`; pass `visibility: "published"` only when requested).
-   - `publisher: "local-html"` — Built-in zero-dependency standalone HTML exporter (writes to `outputPath` or plugin exports directory; always available on any machine).
-   - If `publisher` is omitted, defaults to the first available remote publisher and gracefully falls back to `local-html`.
-4. **`list_decks`**: List saved local decks, locked philosophy, publications, and probed publisher availability.
+1. **`create_deck`**: Create or update a deck under its locked `philosophy` (renders inline; returns any soft lint `warnings`).
+2. **`open_slides`**: Open or jump to a slide in the side pane (`aux_pane`) or global **Slides** view.
+3. **`publish_deck`**: Export or publish via any registered adapter:
+   - `local-html`: Self-contained HTML with step playback, `?embed=1`, and **Presenter View (`P` key)**.
+   - `export-pdf`: Exact `960×540` 16:9 vector PDF (via local Chrome headless).
+   - `export-images`: 2× (`1920×1080`) PNG per slide + composite `overview-grid.png`.
+   - `export-pptx`: Hybrid native editable PowerPoint `.pptx` (native text/tables/KPIs/notes + 2× PNG embeds for SVGs & charts).
+   - `agent-artifacts`: Auto-detected remote host when `aa` CLI & credentials are configured.
+   - Local UI exports default to `~/Downloads/aa-slides/<deck-id>/`; pass `outputPath` to override.
+4. **`list_decks`**: List saved local decks, locked philosophy, exports/publications, and probed adapter status.

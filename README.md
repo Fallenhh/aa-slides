@@ -1,34 +1,50 @@
 # `aa-slides` — Philosophy-First Slides Plugin for Antigravity
 
-An **Antigravity MCP App plugin** that generates and presents 16:9 slide decks directly inside Antigravity (inline in chat, in the side pane, or full-page from the sidebar), built around **5 immutable presentation philosophies**, CSP-safe inline SVG schematics, and **pluggable export/publish adapters**.
+An **Antigravity MCP App plugin** that generates, animates, previews, and exports 16:9 slide decks directly inside Antigravity (inline in chat, side pane, or full-page from the sidebar), built around **5 immutable presentation philosophies**, **3-layer philosophy-native motion**, **declarative SVG charts**, **inline SVG schematics**, **Presenter View**, and **pluggable export/publish adapters**.
 
 ---
 
 ## Core Idea: Philosophy ≠ Color Skin
 
-A slide theme is not a runtime CSS color swap — it is a complete **communication philosophy** governing headline grammar, information density, spatial layout primitives, diagram style, and pacing.
+A slide theme is not a runtime CSS color swap — it is a complete **communication philosophy** governing headline grammar, information density, spatial layout primitives, chart/diagram style, and motion cadence.
 
-- You choose **one philosophy upfront** when creating a deck.
+- Choose **one philosophy upfront** when creating a deck.
 - Once created, **the deck's philosophy is permanently locked** (no runtime theme switcher in the viewer or exported HTML, and updating an existing `deckId` rejects changing its philosophy).
-- Every slide renders inside a fixed `960×540` logical coordinate canvas scaled via `ResizeObserver`, so decks look identical across inline cards, narrow side panes, and fullscreen monitors.
+- Every slide renders inside a fixed `960×540` logical canvas scaled via `ResizeObserver`, guaranteeing identical typography and geometry across inline cards, narrow side panes, fullscreen monitors, PDFs, and 2× PNG exports.
 
 ---
 
 ## 5 Built-in Presentation Philosophies
 
-| Philosophy | Inspiration | Core Visual Grammar | Best For |
+| Philosophy | Inspiration | Motion & Visual Grammar | Best For |
 | :--- | :--- | :--- | :--- |
-| **`claude-editorial`** *(default)* | Anthropic Artifacts & `pptx` skill | Dark cover/closing "sandwich" framing warm ivory content slides, modular grids, zero decorative title underlines or bullet walls | Everyday tech/product decks, research walkthroughs |
-| **`systems-keynote`** | SGLang Summit (Banghua Zhu) | Obsidian black canvas, single vermilion `#FF5A1F` semantic accent, 3-zone engineering blueprints (inline SVG schematic + right hero KPI + bottom takeaway), panoramic timelines, progressive Bento + gradient poster | AI systems, infra launches, benchmarks, summit keynotes |
-| **`apple-keynote`** | Steve Jobs Billboard + Bento Grid | Zero bullets; 3-second Billboard beats, Rule of Three, and asymmetric rounded Bento Grids | Product launches, vision keynotes, major feature reveals |
-| **`swiss-pyramid`** | McKinsey/BCG Action-Title × Swiss Grid | Complete-sentence MECE action headlines, borderless mathematical grids (no box-itis), booktabs tables, source citations | Strategy memos, architecture RFCs, async Slidedocs |
-| **`karpathy-whiteboard`** | Andrej Karpathy (*Zero to Hero*) | Warm dot-grid notebook paper, first-principles step-by-step mental models, annotated SVG diagrams, highlighter intuition takeaways | Technical tutorials, ML/systems teaching, workshops |
+| **`claude-editorial`** *(default)* | Anthropic Artifacts & `pptx` skill | 180ms calm fade-rise; dark cover/closing "sandwich", warm ivory body, modular grids, zero bullet walls | Everyday tech/product decks, research walkthroughs |
+| **`systems-keynote`** | SGLang Summit (Banghua Zhu) | 180ms rise + subtle `sl-flow` SVG pulse; obsidian canvas, vermilion `#FF5A1F` accent, 3-zone engineering blueprints, panoramic timelines, progressive Bento + gradient poster | AI systems, infra launches, benchmarks, summit keynotes |
+| **`apple-keynote`** | Steve Jobs Billboard + Bento Grid | 240ms cross-fade + micro-scale; zero bullets, 3-second Billboard beats, Rule of Three, asymmetric Bento Grids | Product launches, vision keynotes, major feature reveals |
+| **`swiss-pyramid`** | McKinsey/BCG Action-Title × Swiss Grid | 70ms crisp cut; complete-sentence MECE action headlines, borderless mathematical grids, booktabs tables, source citations | Strategy memos, architecture RFCs, async Slidedocs |
+| **`karpathy-whiteboard`** | Andrej Karpathy (*Zero to Hero*) | 160ms step shift + `sl-flow`; warm dot-grid paper, progressive step diagrams, code intuition, highlighter takeaways | Technical tutorials, ML/systems teaching, workshops |
+
+---
+
+## Highlights (v0.4)
+
+- **3-Layer Philosophy-Native Motion**: Philosophy-locked slide transitions + in-slide progressive `step` builds (`tiles`, `columns`, `metrics`, `milestones`, `stepBullets`, SVG `data-step`) + restrained ambient `sl-flow` SVG path pulse (`systems-keynote` / `karpathy-whiteboard`). Honors `prefers-reduced-motion`; all static exports render the final complete state.
+- **Declarative Data Charts**: Built-in zero-dependency SVG chart engine (`bar`, `stacked-bar`, `horizontal-bar`, `line`, `pareto`) with callout annotations & dashed speedup arrows, automatically styled in the locked philosophy's palette.
+- **Static Quality Linter**: Zero-latency density, overflow, SVG `viewBox`, and philosophy anti-pattern soft warnings returned alongside `create_deck`.
+- **Standalone Presenter View (`P`)**: Exported HTML supports dual-window synced Presenter Console (Current Slide, Next Slide, Speaker Notes, Elapsed Timer) with automatic in-window Presenter HUD fallback under strict opaque iframe sandboxes.
+- **Pluggable Exporters & Publishers (`src/publishers/`)**:
+  - `local-html` — Self-contained HTML presentation (zero external runtime JS, `?embed=1`, Presenter View).
+  - `export-pdf` — Exact `960×540` 16:9 vector PDF via locally installed Chrome/Chromium.
+  - `export-images` — 2× Retina (`1920×1080`) PNG per slide + composite `overview-grid.png`.
+  - `export-pptx` — Hybrid native editable PowerPoint `.pptx` (`pptxgenjs` native text/tables/KPIs/notes + 2× PNG embeds for SVG schematics & charts).
+  - `agent-artifacts` — Optional auto-detected adapter for the [`aa`](https://github.com/Fallenhh/agent-artifacts) CLI (activates only when `aa` + credentials exist; dynamically reads your host domain).
+  - UI-triggered local exports save cleanly to `~/Downloads/aa-slides/<deck-id>/` via the toolbar **`Export ▾`** menu.
 
 ---
 
 ## Quick Start (Install into Antigravity)
 
-Requirements: **Node.js 20+**
+Requirements: **Node.js 20+** (and Google Chrome / Chromium for PDF & PNG export)
 
 ```bash
 git clone https://github.com/Fallenhh/aa-slides.git ~/.gemini/config/plugins/aa-slides
@@ -37,22 +53,14 @@ npm install
 npm run build
 ```
 
-Antigravity discovers `~/.gemini/config/plugins/aa-slides/` automatically — no manual registration or restart required. Once loaded:
+Antigravity discovers `~/.gemini/config/plugins/aa-slides/` automatically — no manual registration or restart required.
 
-- Ask Antigravity in chat to generate a deck with any of the 5 philosophies (renders inline immediately).
-- Open the full-height viewer anytime from the side pane **`+ → Slides`** menu or left sidebar **Slides** entry.
-- Keyboard shortcuts: `←` / `→` / `Space` navigate, `G` thumbnail grid, `N` speaker notes, `F` fullscreen (in exported HTML).
-
----
-
-## Decoupled, Pluggable Publisher Architecture
-
-The slide engine (`src/schema.ts`, `src/renderer.ts`, `src/app.ts`) is **100% host-agnostic** and has zero hardcoded hosting endpoints. Export and remote publishing live behind the [`SlidePublisher`](src/publishers/types.ts) interface in `src/publishers/`:
-
-- **`local-html`** *(built-in, always available)* — Exports a zero-dependency, self-contained single-file `.html` presentation (strict opaque-sandbox CSP safe, supports `?embed=1`, and embeds canonical deck JSON in `<script type="application/json" id="slides-deck-data">`).
-- **`agent-artifacts`** *(optional, auto-detected)* — Automatically activates when the [`aa`](https://github.com/Fallenhh/agent-artifacts) CLI binary and credentials (`~/.config/aa/config.json` or `ARTIFACTS_URL` + `ARTIFACTS_API_KEY`) are present on the machine. Dynamically derives the display host from your config URL and supports in-place updates via `aa edit --file`. Cleanly hides itself on machines without `aa`.
-
-To add a new destination (e.g. Cloudflare Pages, GitHub Pages, PDF, or PPTX), implement `SlidePublisher` (`probe()` + `publish()`) in `src/publishers/` and register it in `src/server.ts`.
+### Keyboard Shortcuts
+- `←` / `→` / `Space`: Step through in-slide reveals and slides (`Shift + ←/→` jumps whole slides)
+- `G`: Thumbnail grid overview
+- `N`: Toggle speaker notes
+- `P`: Presenter View (in standalone HTML)
+- `F`: Fullscreen (in standalone HTML)
 
 ---
 
@@ -60,34 +68,29 @@ To add a new destination (e.g. Cloudflare Pages, GitHub Pages, PDF, or PPTX), im
 
 ```text
 aa-slides/
-├── plugin.json                # Antigravity plugin manifest
-├── mcp_config.json            # Launches MCP App server with ${PLUGIN_ROOT} & ${PLUGIN_DATA}
-├── bin/aa-slides-server       # Portable Node launcher (resolves Homebrew / system PATH)
-├── assets/logo.svg            # Plugin icon
-├── skills/aa-slides/SKILL.md  # Authoring contracts for all 5 philosophies + SVG rules
-├── scripts/build.mjs          # Bundles dist/server.mjs and single-file dist/viewer.html
+├── plugin.json                 # Antigravity plugin manifest
+├── mcp_config.json             # Launches MCP App server with ${PLUGIN_ROOT} & ${PLUGIN_DATA}
+├── bin/aa-slides-server        # Portable Node launcher
+├── assets/logo.svg             # Plugin icon
+├── skills/aa-slides/SKILL.md   # Authoring contracts for all 5 philosophies + charts/motion
+├── scripts/build.mjs           # Bundles dist/server.mjs and single-file dist/viewer.html
 └── src/
-    ├── schema.ts              # DeckRecord, 5 locked philosophies, 17 semantic layouts
-    ├── renderer.ts            # 960x540 renderer, SVG sanitizer, standalone HTML exporter
-    ├── server.ts              # MCP server (create_deck, open_slides, publish_deck, list_decks)
-    ├── app.ts                 # MCP App viewer client (@modelcontextprotocol/ext-apps)
+    ├── schema.ts               # DeckRecord, 5 locked philosophies, steps, ChartSpec
+    ├── charts.ts               # Declarative philosophy-styled SVG chart engine
+    ├── linter.ts               # Static overflow & philosophy compliance soft linter
+    ├── renderer.ts             # 960x540 renderer, 3-layer motion, print/overview HTML, Presenter View
+    ├── server.ts               # MCP server (create_deck, open_slides, publish_deck, list_decks)
+    ├── app.ts                  # MCP App viewer client with step playback & Export dropdown
     └── publishers/
-        ├── types.ts           # SlidePublisher interface
-        ├── registry.ts        # Adapter discovery & fallback resolver
-        ├── local-html.ts      # Always-available standalone HTML exporter
-        └── agent-artifacts.ts # Optional auto-detected Agent Artifacts (`aa` CLI) adapter
+        ├── types.ts            # SlidePublisher interface
+        ├── registry.ts         # Adapter discovery & fallback resolver
+        ├── chrome.ts           # Zero-dep local Chromium headless PDF/PNG/SVG rasterizer
+        ├── local-html.ts       # Standalone HTML exporter
+        ├── pdf.ts              # 16:9 vector PDF exporter
+        ├── images.ts           # 2x PNG slides + overview-grid.png exporter
+        ├── pptx.ts             # Hybrid native editable PPTX exporter (pptxgenjs)
+        └── agent-artifacts.ts  # Optional auto-detected Agent Artifacts (`aa` CLI) adapter
 ```
-
----
-
-## Development
-
-```bash
-npm run typecheck
-npm run build
-```
-
-Set `AA_SLIDES_VIEWER_HTML=/path/to/viewer.html` to iterate on UI edits without restarting the MCP server.
 
 ## License
 

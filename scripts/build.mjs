@@ -179,6 +179,50 @@ const viewerHtml = `<!doctype html>
       font-size: 11.5px;
     }
 
+    .export-dropdown {
+      position: relative;
+      display: inline-flex;
+    }
+    .export-dropdown[hidden] { display: none; }
+    .export-menu {
+      position: absolute;
+      top: calc(100% + 5px);
+      right: 0;
+      min-width: 156px;
+      padding: 4px;
+      border-radius: 8px;
+      border: 1px solid var(--color-border-primary, rgba(0, 0, 0, 0.16));
+      background: var(--color-background-primary, #ffffff);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      z-index: 40;
+    }
+    .export-menu[hidden] { display: none; }
+    .menu-item {
+      appearance: none;
+      width: 100%;
+      text-align: left;
+      background: transparent;
+      color: var(--color-text-primary, #1f1f1f);
+      border: 0;
+      border-radius: 5px;
+      padding: 6px 10px;
+      font: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .menu-item:hover:not(:disabled) {
+      background: var(--color-background-tertiary, rgba(0, 0, 0, 0.08));
+    }
+    .menu-item:disabled {
+      opacity: 0.42;
+      cursor: default;
+    }
+
     .stage-wrap {
       position: relative;
       display: flex;
@@ -374,7 +418,10 @@ const viewerHtml = `<!doctype html>
       <div class="topbar-right">
         <button class="ctrl-btn" id="btn-grid" type="button" aria-pressed="false">Grid</button>
         <button class="ctrl-btn" id="btn-notes" type="button" aria-pressed="false" hidden>Notes</button>
-        <button class="ctrl-btn" id="btn-export-local" type="button" hidden>Export HTML</button>
+        <div class="export-dropdown" id="export-dropdown" hidden>
+          <button class="ctrl-btn" id="btn-export-toggle" type="button" aria-haspopup="menu" aria-expanded="false">Export ▾</button>
+          <div class="export-menu" id="export-menu" role="menu" hidden></div>
+        </div>
         <button class="ctrl-btn ctrl-btn--primary" id="btn-publish-remote" type="button" hidden>Publish</button>
         <button class="ctrl-btn ctrl-btn--link" id="btn-open-link" type="button" hidden></button>
       </div>
@@ -421,5 +468,5 @@ await fs.writeFile(path.join(distDir, "viewer.html"), viewerHtml, "utf-8");
 const serverStat = await fs.stat(path.join(distDir, "server.mjs"));
 const viewerStat = await fs.stat(path.join(distDir, "viewer.html"));
 console.log(
-  `Built aa-slides v0.3.0: server.mjs (${(serverStat.size / 1024).toFixed(1)} KB), viewer.html (${(viewerStat.size / 1024).toFixed(1)} KB)`,
+  `Built aa-slides v0.4.0: server.mjs (${(serverStat.size / 1024).toFixed(1)} KB), viewer.html (${(viewerStat.size / 1024).toFixed(1)} KB)`,
 );
