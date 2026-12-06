@@ -30,7 +30,7 @@ A slide theme is not a runtime CSS color swap — it is a complete **communicati
 
 - **3-Layer Philosophy-Native Motion**: Philosophy-locked slide transitions + in-slide progressive `step` builds (`tiles`, `columns`, `metrics`, `milestones`, `stepBullets`, SVG `data-step`) + restrained ambient `sl-flow` SVG path pulse (`systems-keynote` / `karpathy-whiteboard`). Honors `prefers-reduced-motion`; all static exports render the final complete state.
 - **Declarative Data Charts**: Built-in zero-dependency SVG chart engine (`bar`, `stacked-bar`, `horizontal-bar`, `line`, `pareto`) with callout annotations & dashed speedup arrows, automatically styled in the locked philosophy's palette.
-- **Static Quality Linter**: Zero-latency density, overflow, SVG `viewBox`, and philosophy anti-pattern soft warnings returned alongside `create_deck`.
+- **Static Quality Linter + Visual QA Loop**: Zero-latency density, overflow, SVG `viewBox`, and philosophy anti-pattern soft warnings on `create_deck`, paired with a multimodal Visual QA workflow in `SKILL.md` (render `overview-grid.png` via `export-images` → inspect visually → patch in-place before publishing).
 - **Standalone Presenter View (`P`)**: Exported HTML supports dual-window synced Presenter Console (Current Slide, Next Slide, Speaker Notes, Elapsed Timer) with automatic in-window Presenter HUD fallback under strict opaque iframe sandboxes.
 - **Pluggable Exporters & Publishers (`src/publishers/`)**:
   - `local-html` — Self-contained HTML presentation (zero external runtime JS, `?embed=1`, Presenter View).

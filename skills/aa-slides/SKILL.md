@@ -84,3 +84,26 @@ Follow the contract for the chosen philosophy strictly — `create_deck` runs a 
    - `agent-artifacts`: Auto-detected remote host when `aa` CLI & credentials are configured.
    - Local UI exports default to `~/Downloads/aa-slides/<deck-id>/`; pass `outputPath` to override.
 4. **`list_decks`**: List saved local decks, locked philosophy, exports/publications, and probed adapter status.
+
+---
+
+## 5. Mandatory Visual QA Review Loop (Multimodal Self-Check)
+
+Static lint warnings cannot catch visual crowding, SVG label collisions, or awkward line wraps. Whenever `export-images` is available (check `list_decks` / `create_deck` publisher status), **run a visual inspection pass before delivering the final deck or publishing it remotely**:
+
+1. **Render to a temporary QA folder** (never pollute `~/Downloads/aa-slides/`):
+   - Call `publish_deck({ deckId, publisher: "export-images", outputPath: "/tmp/aa-slides-qa-<deckId>" })` (or your conversation scratch directory).
+   - Note: `export-images` always renders every slide in its **final complete state** (`overview-grid.png` + 2× `slide-01.png`..`slide-NN.png`).
+2. **Inspect `overview-grid.png` with your vision (`read_file`)** to scan every slide at once against this 5-point checklist:
+   - **No clipping or overflow**: No text cut off at slide edges, no cards/tables colliding with the bottom `takeaway` strip or footer.
+   - **Clean SVG & chart geometry**: No labels overlapping boxes, arrows, or data points; readable font sizes; strict adherence to the locked philosophy's single accent color.
+   - **Whitespace & hierarchy**: Generous breathing room matching the locked philosophy (e.g., radical emptiness on `apple-keynote` billboards, balanced grids on `claude-editorial` / `swiss-pyramid`).
+   - **Visual rhythm**: Layouts vary naturally across slides; no monotonous walls of text.
+   - **Typography & contrast**: High legibility across dark/light surfaces and CJK/Latin mixed copy.
+3. **Zoom & fix in-place (max 2 passes)**:
+   - For any slide with intricate SVG/charts or suspected issues, inspect its full-res `slide-NN.png` with `read_file`.
+   - Fix defects by calling `create_deck({ deckId, ... })` under the **same locked philosophy**, then re-export `overview-grid.png` once to verify the fix. Cap at **2 review passes** to avoid diminishing returns.
+4. **Clean up & finalize**:
+   - Remove the temporary `/tmp/aa-slides-qa-<deckId>` folder after QA passes.
+   - Perform any requested final export (`export-pdf`, `export-pptx`, `local-html`) or remote publish (`agent-artifacts`) **after** visual QA succeeds.
+   - **Fallback**: If `export-images` is unavailable (no local Chrome/Chromium), review all `warnings[]` returned by `create_deck` and manually tighten dense slides or unverified SVG coordinates.
