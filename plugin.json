@@ -1,0 +1,18 @@
+{
+  "name": "aa-slides",
+  "displayName": "Slides",
+  "version": "0.3.0",
+  "description": "Generate and present 16:9 slide decks inside Antigravity under 5 immutable presentation philosophies (Claude Editorial, SGLang Systems Keynote, Apple Keynote, Swiss Pyramid, Karpathy Whiteboard) with inline SVG schematics and pluggable export/publish adapters.",
+  "logo": "assets/logo.svg",
+  "author": {
+    "name": "Fallenhh",
+    "url": "https://github.com/Fallenhh"
+  },
+  "homepage": "https://github.com/Fallenhh/aa-slides",
+  "repository": "https://github.com/Fallenhh/aa-slides",
+  "suggestedPrompts": [
+    "Use aa-slides with systems-keynote philosophy to build an SGLang-style architecture deck with SVG schematics",
+    "Use aa-slides with apple-keynote philosophy to design a billboard + Bento Grid product launch deck",
+    "Use aa-slides with swiss-pyramid philosophy to turn this technical spec into an action-title executive deck"
+  ]
+}
