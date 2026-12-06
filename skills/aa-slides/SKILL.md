@@ -1,17 +1,18 @@
 ---
 name: aa-slides
 description: >-
-  Generate, preview, animate, and export 16:9 slide decks inside Antigravity using
-  the `aa-slides` MCP App plugin, built around 5 immutable presentation philosophies
-  (`claude-editorial`, `systems-keynote`, `apple-keynote`, `swiss-pyramid`,
-  `karpathy-whiteboard`), 3-layer philosophy-native motion, declarative SVG charts,
-  inline SVG schematics, Presenter View, and pluggable exporters (HTML, PDF,
-  2x PNG + Overview Grid, Hybrid Editable PPTX, and optional Agent Artifacts).
-  Use whenever the user asks to create slides, a keynote, a pitch deck, a technical
-  presentation, or export/publish slides.
+  Generate, preview, inline-edit, import, animate, and export 16:9 slide decks inside
+  Antigravity using the `aa-slides` MCP App plugin, built around 5 immutable
+  presentation philosophies (`claude-editorial`, `systems-keynote`, `apple-keynote`,
+  `swiss-pyramid`, `karpathy-whiteboard`), 3-layer philosophy-native motion,
+  declarative SVG charts, inline SVG schematics, targeted `patch_slide` + Ask AI
+  editing, round-trip `import_deck`, Presenter View, and pluggable exporters (HTML,
+  PDF, 2x PNG + Overview Grid, Hybrid Editable PPTX, and optional Agent Artifacts).
+  Use whenever the user asks to create slides, revise or patch specific slides,
+  import an existing deck, or export/publish slides.
 ---
 
-# Slides Plugin (`aa-slides` v0.4)
+# Slides Plugin (`aa-slides` v0.5)
 
 A slide **philosophy** is NOT a color skin — it governs headline grammar, information density, layout vocabulary, chart/diagram style, and motion cadence.
 
@@ -74,16 +75,18 @@ Follow the contract for the chosen philosophy strictly — `create_deck` runs a 
 
 ## 4. Tools & Pluggable Export / Publish Adapters
 
-1. **`create_deck`**: Create or update a deck under its locked `philosophy` (renders inline; returns any soft lint `warnings`).
-2. **`open_slides`**: Open or jump to a slide in the side pane (`aux_pane`) or global **Slides** view.
-3. **`publish_deck`**: Export or publish via any registered adapter:
+1. **`create_deck`**: Create a brand-new deck (or full replacement) under ONE locked `philosophy` (renders inline; returns any soft lint `warnings`).
+2. **`patch_slide`**: **Prefer this over `create_deck` whenever editing, inserting, deleting, duplicating, or reordering 1–2 slides** — especially when the user attaches a slide via the viewer's **`Ask AI`** button! Supports `action: "update" | "insert" | "delete" | "duplicate" | "move"`, `slideIndex` or `slideId`, partial `slide` merge, `clearFields` (e.g., `["svg"]` when switching to `chart`), preserves the locked `philosophy`, lints the updated deck, and jumps the viewer straight to the edited slide.
+3. **`import_deck`**: Reverse-import an existing deck from a local `.html` / `.json` file or a remote `https://...` slide URL (automatically resolves `<iframe id="sandbox-frame">` wrapper pages and extracts `<script id="slides-deck-data">`). Preserves the deck's locked `philosophy` and automatically links matching remote publisher slugs for in-place `Sync`.
+4. **`open_slides`**: Open or jump to a slide in the side pane (`aux_pane`) or global **Slides** view. The viewer also supports toggleable **`Edit`** mode (`E`) for inline text & speaker notes editing, Grid drag-and-drop slide reordering / duplicate / delete, Undo/Redo (`⌘Z`/`⌘⇧Z`), and **`Ask AI`** slide context attachment.
+5. **`publish_deck`**: Export or publish via any registered adapter:
    - `local-html`: Self-contained HTML with step playback, `?embed=1`, and **Presenter View (`P` key)**.
    - `export-pdf`: Exact `960×540` 16:9 vector PDF (via local Chrome headless).
    - `export-images`: 2× (`1920×1080`) PNG per slide + composite `overview-grid.png`.
    - `export-pptx`: Hybrid native editable PowerPoint `.pptx` (native text/tables/KPIs/notes + 2× PNG embeds for SVGs & charts).
    - `agent-artifacts`: Auto-detected remote host when `aa` CLI & credentials are configured.
-   - Local UI exports default to `~/Downloads/aa-slides/<deck-id>/`; pass `outputPath` to override.
-4. **`list_decks`**: List saved local decks, locked philosophy, exports/publications, and probed adapter status.
+   - Local UI exports default to `~/Downloads/aa-slides/<deck-id>/`; pass `outputPath` to override. Pass `recordPublication: false` for temporary Visual QA renders so `/tmp/...` paths aren't persisted in deck metadata.
+6. **`list_decks`**: List saved local decks, locked philosophy, exports/publications, and probed adapter status.
 
 ---
 
@@ -91,8 +94,8 @@ Follow the contract for the chosen philosophy strictly — `create_deck` runs a 
 
 Static lint warnings cannot catch visual crowding, SVG label collisions, or awkward line wraps. Whenever `export-images` is available (check `list_decks` / `create_deck` publisher status), **run a visual inspection pass before delivering the final deck or publishing it remotely**:
 
-1. **Render to a temporary QA folder** (never pollute `~/Downloads/aa-slides/`):
-   - Call `publish_deck({ deckId, publisher: "export-images", outputPath: "/tmp/aa-slides-qa-<deckId>" })` (or your conversation scratch directory).
+1. **Render to a temporary QA folder** (never pollute `~/Downloads/aa-slides/` or deck metadata):
+   - Call `publish_deck({ deckId, publisher: "export-images", outputPath: "/tmp/aa-slides-qa-<deckId>", recordPublication: false })` (or your conversation scratch directory).
    - Note: `export-images` always renders every slide in its **final complete state** (`overview-grid.png` + 2× `slide-01.png`..`slide-NN.png`).
 2. **Inspect `overview-grid.png` with your vision (`read_file`)** to scan every slide at once against this 5-point checklist:
    - **No clipping or overflow**: No text cut off at slide edges, no cards/tables colliding with the bottom `takeaway` strip or footer.
@@ -102,8 +105,8 @@ Static lint warnings cannot catch visual crowding, SVG label collisions, or awkw
    - **Typography & contrast**: High legibility across dark/light surfaces and CJK/Latin mixed copy.
 3. **Zoom & fix in-place (max 2 passes)**:
    - For any slide with intricate SVG/charts or suspected issues, inspect its full-res `slide-NN.png` with `read_file`.
-   - Fix defects by calling `create_deck({ deckId, ... })` under the **same locked philosophy**, then re-export `overview-grid.png` once to verify the fix. Cap at **2 review passes** to avoid diminishing returns.
+   - Fix individual slide defects surgically with **`patch_slide({ deckId, action: "update", slideIndex, slide: ... })`** (or `create_deck({ deckId, ... })` if restructuring most slides) under the **same locked philosophy**, then re-export `overview-grid.png` once (`recordPublication: false`) to verify the fix. Cap at **2 review passes** to avoid diminishing returns.
 4. **Clean up & finalize**:
    - Remove the temporary `/tmp/aa-slides-qa-<deckId>` folder after QA passes.
    - Perform any requested final export (`export-pdf`, `export-pptx`, `local-html`) or remote publish (`agent-artifacts`) **after** visual QA succeeds.
-   - **Fallback**: If `export-images` is unavailable (no local Chrome/Chromium), review all `warnings[]` returned by `create_deck` and manually tighten dense slides or unverified SVG coordinates.
+   - **Fallback**: If `export-images` is unavailable (no local Chrome/Chromium), review all `warnings[]` returned by `create_deck` / `patch_slide` and manually tighten dense slides or unverified SVG coordinates.

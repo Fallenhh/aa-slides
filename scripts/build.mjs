@@ -150,12 +150,18 @@ const viewerHtml = `<!doctype html>
       color: var(--color-text-primary, #1f1f1f);
       border: 1px solid var(--color-border-primary, rgba(0, 0, 0, 0.15));
       border-radius: 6px;
-      padding: 4px 9px;
+      padding: 4px 8px;
       font: inherit;
-      font-size: 12px;
+      font-size: 11.5px;
       font-weight: 500;
       cursor: pointer;
       white-space: nowrap;
+    }
+    .ctrl-btn[hidden] { display: none; }
+    .ctrl-btn--icon {
+      padding: 4px 7px;
+      font-size: 12.5px;
+      line-height: 1.1;
     }
     .ctrl-btn:hover:not(:disabled) {
       background: var(--color-background-tertiary, rgba(0, 0, 0, 0.07));
@@ -171,6 +177,16 @@ const viewerHtml = `<!doctype html>
     .ctrl-btn--primary {
       border-color: var(--color-border-info, rgba(1, 85, 191, 0.35));
       color: var(--color-text-info, #0155bf);
+    }
+    .ctrl-btn--edit[aria-pressed="true"] {
+      border-color: var(--color-border-info, rgba(1, 85, 191, 0.45));
+      background: rgba(1, 85, 191, 0.12);
+      color: var(--color-text-info, #0155bf);
+    }
+    .ctrl-btn--attached {
+      border-color: var(--color-border-success, rgba(61, 107, 91, 0.45));
+      background: rgba(45, 106, 79, 0.12);
+      color: var(--color-text-success, #2d6a4f);
     }
     .ctrl-btn--link {
       border-color: var(--color-border-success, rgba(61, 107, 91, 0.35));
@@ -289,7 +305,6 @@ const viewerHtml = `<!doctype html>
     .grid-view[hidden] { display: none; }
 
     .thumb-card {
-      appearance: none;
       border: 2px solid var(--color-border-primary, rgba(0, 0, 0, 0.12));
       border-radius: 7px;
       padding: 5px;
@@ -300,9 +315,18 @@ const viewerHtml = `<!doctype html>
       display: flex;
       flex-direction: column;
       gap: 5px;
+      transition: opacity 120ms ease, border-color 120ms ease, transform 120ms ease;
     }
     .thumb-card.active {
       border-color: var(--color-ring-info, #0155bf);
+    }
+    .thumb-card.is-dragging {
+      opacity: 0.45;
+    }
+    .thumb-card.is-drag-over {
+      border-color: var(--color-ring-info, #0155bf);
+      border-style: dashed;
+      transform: translateY(-2px);
     }
     .thumb-frame {
       position: relative;
@@ -318,18 +342,61 @@ const viewerHtml = `<!doctype html>
       left: 0;
       transform-origin: top left;
     }
+    .thumb-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      min-width: 0;
+    }
     .thumb-meta {
       display: flex;
-      gap: 5px;
-      font-size: 11.5px;
+      gap: 4px;
+      font-size: 11px;
       color: var(--color-text-secondary, #555);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
+      min-width: 0;
+      flex: 1;
     }
     .thumb-num {
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       opacity: 0.75;
+      flex-shrink: 0;
+    }
+    .thumb-title {
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .thumb-actions {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      flex-shrink: 0;
+    }
+    .thumb-act {
+      appearance: none;
+      border: 1px solid var(--color-border-primary, rgba(0, 0, 0, 0.14));
+      background: var(--color-background-primary, #ffffff);
+      color: var(--color-text-secondary, #444);
+      border-radius: 4px;
+      padding: 1px 4px;
+      font-size: 10.5px;
+      line-height: 1.25;
+      cursor: pointer;
+    }
+    .thumb-act:hover:not(:disabled) {
+      background: var(--color-background-tertiary, rgba(0, 0, 0, 0.1));
+      color: var(--color-text-primary, #111);
+    }
+    .thumb-act--danger:hover:not(:disabled) {
+      border-color: rgba(193, 18, 31, 0.35);
+      color: var(--color-text-danger, #c1121f);
+    }
+    .thumb-act:disabled {
+      opacity: 0.32;
+      cursor: default;
     }
 
     .notes-bar {
@@ -339,11 +406,31 @@ const viewerHtml = `<!doctype html>
       font-size: 12.5px;
       line-height: 1.5;
       color: var(--color-text-secondary, #555);
-      max-height: 96px;
+      max-height: 104px;
       overflow: auto;
       flex-shrink: 0;
     }
     .notes-bar[hidden] { display: none; }
+    .notes-view[hidden] { display: none; }
+    .notes-editor {
+      width: 100%;
+      min-height: 52px;
+      max-height: 82px;
+      resize: vertical;
+      border: 1px solid var(--color-border-primary, rgba(0, 0, 0, 0.16));
+      border-radius: 6px;
+      padding: 6px 9px;
+      background: var(--color-background-primary, #ffffff);
+      color: var(--color-text-primary, #1f1f1f);
+      font: inherit;
+      font-size: 12.5px;
+      line-height: 1.45;
+    }
+    .notes-editor:focus {
+      outline: 2px solid var(--color-ring-info, #0155bf);
+      outline-offset: -1px;
+    }
+    .notes-editor[hidden] { display: none; }
 
     .bottombar {
       height: 44px;
@@ -399,6 +486,9 @@ const viewerHtml = `<!doctype html>
     .status-text[data-kind="ok"] { color: var(--color-text-success, #2d6a4f); }
     .status-text[data-kind="err"] { color: var(--color-text-danger, #c1121f); }
 
+    @media (max-width: 680px) {
+      .philosophy-badge { display: none; }
+    }
     @media (max-width: 560px) {
       .progress-track { display: none; }
       .status-text { max-width: 140px; }
@@ -416,6 +506,10 @@ const viewerHtml = `<!doctype html>
         <span class="philosophy-badge" id="philosophy-badge" hidden></span>
       </div>
       <div class="topbar-right">
+        <button class="ctrl-btn ctrl-btn--icon" id="btn-undo" type="button" title="Undo (Cmd/Ctrl+Z)" hidden>↶</button>
+        <button class="ctrl-btn ctrl-btn--icon" id="btn-redo" type="button" title="Redo (Cmd/Ctrl+Shift+Z)" hidden>↷</button>
+        <button class="ctrl-btn ctrl-btn--edit" id="btn-edit" type="button" aria-pressed="false" hidden>Edit</button>
+        <button class="ctrl-btn" id="btn-ask-ai" type="button" aria-pressed="false" hidden>Ask AI</button>
         <button class="ctrl-btn" id="btn-grid" type="button" aria-pressed="false">Grid</button>
         <button class="ctrl-btn" id="btn-notes" type="button" aria-pressed="false" hidden>Notes</button>
         <div class="export-dropdown" id="export-dropdown" hidden>
@@ -443,7 +537,10 @@ const viewerHtml = `<!doctype html>
       <div class="grid-view" id="grid-view" hidden></div>
     </main>
 
-    <aside class="notes-bar" id="notes-bar" hidden></aside>
+    <aside class="notes-bar" id="notes-bar" hidden>
+      <div class="notes-view" id="notes-view"></div>
+      <textarea class="notes-editor" id="notes-editor" rows="2" placeholder="Add speaker notes for this slide…" hidden></textarea>
+    </aside>
 
     <footer class="bottombar">
       <div class="nav-group">
@@ -468,5 +565,5 @@ await fs.writeFile(path.join(distDir, "viewer.html"), viewerHtml, "utf-8");
 const serverStat = await fs.stat(path.join(distDir, "server.mjs"));
 const viewerStat = await fs.stat(path.join(distDir, "viewer.html"));
 console.log(
-  `Built aa-slides v0.4.0: server.mjs (${(serverStat.size / 1024).toFixed(1)} KB), viewer.html (${(viewerStat.size / 1024).toFixed(1)} KB)`,
+  `Built aa-slides v0.5.0: server.mjs (${(serverStat.size / 1024).toFixed(1)} KB), viewer.html (${(viewerStat.size / 1024).toFixed(1)} KB)`,
 );

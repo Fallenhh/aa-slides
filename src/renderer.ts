@@ -124,25 +124,30 @@ function padNum(n: number): string {
   return n < 10 ? `0${n}` : String(n);
 }
 
-function renderBulletsList(items: string[], compact = false, stepReveal = false): string {
+function renderBulletsList(
+  items: string[],
+  compact = false,
+  stepReveal = false,
+  basePath = "bullets",
+): string {
   if (!items.length) return "";
   const cls = compact ? "sl-bullets sl-bullets--compact" : "sl-bullets";
   return `<ul class="${cls}">${items
     .map((item, idx) => {
       const attr = stepReveal && idx > 0 ? ` data-step="${idx}"` : "";
-      return `<li${attr}><span class="sl-bullet-dot" aria-hidden="true"></span><span>${renderInline(item)}</span></li>`;
+      return `<li${attr}><span class="sl-bullet-dot" aria-hidden="true"></span><span data-field="${basePath}.${idx}">${renderInline(item)}</span></li>`;
     })
     .join("")}</ul>`;
 }
 
-function renderColumnInner(col: SlideColumn, compact = true): string {
+function renderColumnInner(col: SlideColumn, compact = true, colIdx = 0): string {
   const sectionsHtml = col.sections?.length
     ? `<div class="sl-col-sections">${col.sections
         .map(
-          (sec) => `
+          (sec, sIdx) => `
           <div class="sl-col-sec">
-            <div class="sl-col-sec-label">${escapeHtml(sec.label)}</div>
-            <div class="sl-col-sec-text">${renderInline(sec.text)}</div>
+            <div class="sl-col-sec-label" data-field="columns.${colIdx}.sections.${sIdx}.label">${escapeHtml(sec.label)}</div>
+            <div class="sl-col-sec-text" data-field="columns.${colIdx}.sections.${sIdx}.text">${renderInline(sec.text)}</div>
           </div>
         `,
         )
@@ -150,30 +155,33 @@ function renderColumnInner(col: SlideColumn, compact = true): string {
     : "";
 
   return `
-    ${col.kicker ? `<div class="sl-col-kicker">${escapeHtml(col.kicker)}</div>` : ""}
-    ${col.heading ? `<h3 class="sl-col-heading">${renderInline(col.heading)}</h3>` : ""}
-    ${col.body ? `<p class="sl-col-body">${renderInline(col.body)}</p>` : ""}
+    ${col.kicker ? `<div class="sl-col-kicker" data-field="columns.${colIdx}.kicker">${escapeHtml(col.kicker)}</div>` : ""}
+    ${col.heading ? `<h3 class="sl-col-heading" data-field="columns.${colIdx}.heading">${renderInline(col.heading)}</h3>` : ""}
+    ${col.body ? `<p class="sl-col-body" data-field="columns.${colIdx}.body">${renderInline(col.body)}</p>` : ""}
     ${sectionsHtml}
-    ${col.bullets?.length ? renderBulletsList(col.bullets, compact) : ""}
+    ${col.bullets?.length ? renderBulletsList(col.bullets, compact, false, `columns.${colIdx}.bullets`) : ""}
   `;
 }
 
 function renderSlideHeader(slide: Slide, includePartner = false): string {
   const eyebrow = slide.eyebrow
-    ? `<div class="sl-eyebrow">${escapeHtml(slide.eyebrow)}</div>`
+    ? `<div class="sl-eyebrow" data-field="eyebrow">${escapeHtml(slide.eyebrow)}</div>`
     : "";
+  const leadField = slide.lead ? "lead" : "subtitle";
   const leadText = slide.lead || slide.subtitle || "";
-  const lead = leadText ? `<p class="sl-lead">${renderInline(leadText)}</p>` : "";
+  const lead = leadText
+    ? `<p class="sl-lead" data-field="${leadField}">${renderInline(leadText)}</p>`
+    : "";
   const partner =
     includePartner && slide.partner
-      ? `<div class="sl-partner">${escapeHtml(slide.partner)}</div>`
+      ? `<div class="sl-partner" data-field="partner">${escapeHtml(slide.partner)}</div>`
       : "";
 
   return `
     <header class="sl-header ${partner ? "sl-header--with-partner" : ""}">
       <div class="sl-header-text">
         ${eyebrow}
-        <h2 class="sl-title">${renderInline(slide.title)}</h2>
+        <h2 class="sl-title" data-field="title">${renderInline(slide.title)}</h2>
         ${lead}
       </div>
       ${partner}
@@ -182,9 +190,10 @@ function renderSlideHeader(slide: Slide, includePartner = false): string {
 }
 
 function renderTakeaway(slide: Slide): string {
+  const field = slide.takeaway ? "takeaway" : "callout";
   const text = slide.takeaway || slide.callout;
   if (!text) return "";
-  return `<div class="sl-takeaway">${renderInline(text)}</div>`;
+  return `<div class="sl-takeaway" data-field="${field}">${renderInline(text)}</div>`;
 }
 
 function renderSlideBody(slide: Slide, index: number, deck: DeckRecord): string {
@@ -192,8 +201,9 @@ function renderSlideBody(slide: Slide, index: number, deck: DeckRecord): string 
   switch (slide.layout) {
     case "cover": {
       const eyebrow = slide.eyebrow
-        ? `<div class="sl-eyebrow sl-eyebrow--cover">${escapeHtml(slide.eyebrow)}</div>`
+        ? `<div class="sl-eyebrow sl-eyebrow--cover" data-field="eyebrow">${escapeHtml(slide.eyebrow)}</div>`
         : "";
+      const subField = slide.subtitle ? "subtitle" : slide.lead ? "lead" : "subtitle";
       const subtitle = slide.subtitle || slide.lead || deck.subtitle;
       const author = slide.author || deck.author;
       const date = slide.date || deck.createdAt.slice(0, 10);
@@ -203,8 +213,8 @@ function renderSlideBody(slide: Slide, index: number, deck: DeckRecord): string 
         <div class="sl-cover ${svg ? "sl-cover--with-visual" : ""}">
           <div class="sl-cover-copy">
             ${eyebrow}
-            <h1 class="sl-cover-title">${renderInline(slide.title)}</h1>
-            ${subtitle ? `<p class="sl-cover-subtitle">${renderInline(subtitle)}</p>` : ""}
+            <h1 class="sl-cover-title" data-field="title">${renderInline(slide.title)}</h1>
+            ${subtitle ? `<p class="sl-cover-subtitle" data-field="${subField}">${renderInline(subtitle)}</p>` : ""}
           </div>
           ${svg ? `<div class="sl-cover-visual">${svg}</div>` : ""}
           ${
@@ -220,15 +230,16 @@ function renderSlideBody(slide: Slide, index: number, deck: DeckRecord): string 
 
     case "closing": {
       const eyebrow = slide.eyebrow
-        ? `<div class="sl-eyebrow sl-eyebrow--cover">${escapeHtml(slide.eyebrow)}</div>`
+        ? `<div class="sl-eyebrow sl-eyebrow--cover" data-field="eyebrow">${escapeHtml(slide.eyebrow)}</div>`
         : "";
+      const subField = slide.subtitle ? "subtitle" : slide.lead ? "lead" : "takeaway";
       const sub = slide.subtitle || slide.lead || slide.takeaway;
       const metaParts = [slide.author || deck.author, slide.date].filter(Boolean);
       return `
         <div class="sl-closing">
           ${eyebrow}
-          <h1 class="sl-closing-title">${renderInline(slide.title)}</h1>
-          ${sub ? `<p class="sl-closing-sub">${renderInline(sub)}</p>` : ""}
+          <h1 class="sl-closing-title" data-field="title">${renderInline(slide.title)}</h1>
+          ${sub ? `<p class="sl-closing-sub" data-field="${subField}">${renderInline(sub)}</p>` : ""}
           ${
             metaParts.length
               ? `<div class="sl-cover-meta">${metaParts
@@ -242,14 +253,15 @@ function renderSlideBody(slide: Slide, index: number, deck: DeckRecord): string 
 
     case "section": {
       const num = slide.sectionNumber || padNum(index + 1);
+      const subField = slide.subtitle ? "subtitle" : "lead";
       const sub = slide.subtitle || slide.lead;
       return `
         <div class="sl-section">
-          <div class="sl-section-num">${escapeHtml(num)}</div>
+          <div class="sl-section-num" data-field="sectionNumber">${escapeHtml(num)}</div>
           <div class="sl-section-content">
-            ${slide.eyebrow ? `<div class="sl-eyebrow">${escapeHtml(slide.eyebrow)}</div>` : ""}
-            <h2 class="sl-section-title">${renderInline(slide.title)}</h2>
-            ${sub ? `<p class="sl-section-sub">${renderInline(sub)}</p>` : ""}
+            ${slide.eyebrow ? `<div class="sl-eyebrow" data-field="eyebrow">${escapeHtml(slide.eyebrow)}</div>` : ""}
+            <h2 class="sl-section-title" data-field="title">${renderInline(slide.title)}</h2>
+            ${sub ? `<p class="sl-section-sub" data-field="${subField}">${renderInline(sub)}</p>` : ""}
           </div>
         </div>
       `;
@@ -258,15 +270,16 @@ function renderSlideBody(slide: Slide, index: number, deck: DeckRecord): string 
     case "billboard": {
       const heroVal = slide.heroMetric?.value;
       const heroLabel = slide.heroMetric?.label;
+      const subField = slide.subtitle ? "subtitle" : slide.lead ? "lead" : "quote";
       const sub = slide.subtitle || slide.lead || slide.quote;
       const svg = resolveSlideVisualSvg(slide, phil, 640, 200);
       return `
         <div class="sl-billboard">
-          ${slide.eyebrow ? `<div class="sl-eyebrow">${escapeHtml(slide.eyebrow)}</div>` : ""}
-          ${heroVal ? `<div class="sl-billboard-stat"${stepAttr(slide.heroMetric?.step)}>${escapeHtml(heroVal)}</div>` : ""}
-          ${heroLabel ? `<div class="sl-billboard-label"${stepAttr(slide.heroMetric?.step)}>${renderInline(heroLabel)}</div>` : ""}
-          <h1 class="sl-billboard-title">${renderInline(slide.title)}</h1>
-          ${sub ? `<p class="sl-billboard-sub">${renderInline(sub)}</p>` : ""}
+          ${slide.eyebrow ? `<div class="sl-eyebrow" data-field="eyebrow">${escapeHtml(slide.eyebrow)}</div>` : ""}
+          ${heroVal ? `<div class="sl-billboard-stat" data-field="heroMetric.value"${stepAttr(slide.heroMetric?.step)}>${escapeHtml(heroVal)}</div>` : ""}
+          ${heroLabel ? `<div class="sl-billboard-label" data-field="heroMetric.label"${stepAttr(slide.heroMetric?.step)}>${renderInline(heroLabel)}</div>` : ""}
+          <h1 class="sl-billboard-title" data-field="title">${renderInline(slide.title)}</h1>
+          ${sub ? `<p class="sl-billboard-sub" data-field="${subField}">${renderInline(sub)}</p>` : ""}
           ${svg ? `<div class="sl-billboard-svg">${svg}</div>` : ""}
         </div>
       `;
@@ -281,10 +294,10 @@ function renderSlideBody(slide: Slide, index: number, deck: DeckRecord): string 
             .map(
               (col, i) => `
               <div class="sl-pillar"${stepAttr(col.step)}>
-                <div class="sl-pillar-kicker">${escapeHtml(col.kicker || padNum(i + 1))}</div>
-                ${col.heading ? `<h3 class="sl-pillar-heading">${renderInline(col.heading)}</h3>` : ""}
-                ${col.body ? `<p class="sl-pillar-body">${renderInline(col.body)}</p>` : ""}
-                ${col.bullets?.length ? renderBulletsList(col.bullets, true) : ""}
+                <div class="sl-pillar-kicker" data-field="columns.${i}.kicker">${escapeHtml(col.kicker || padNum(i + 1))}</div>
+                ${col.heading ? `<h3 class="sl-pillar-heading" data-field="columns.${i}.heading">${renderInline(col.heading)}</h3>` : ""}
+                ${col.body ? `<p class="sl-pillar-body" data-field="columns.${i}.body">${renderInline(col.body)}</p>` : ""}
+                ${col.bullets?.length ? renderBulletsList(col.bullets, true, false, `columns.${i}.bullets`) : ""}
               </div>
             `,
             )
@@ -300,20 +313,20 @@ function renderSlideBody(slide: Slide, index: number, deck: DeckRecord): string 
         ${renderSlideHeader(slide)}
         <div class="sl-bento-grid">
           ${tiles
-            .map((t) => {
+            .map((t, ti) => {
               const spanCls = t.span ? `sl-bento-tile--${t.span}` : "";
               const accentCls = t.accent ? "sl-bento-tile--accent" : "";
               const chips = t.items?.length
                 ? `<div class="sl-chip-grid">${t.items
-                    .map((it) => `<span class="sl-chip">${renderInline(it)}</span>`)
+                    .map((it, ii) => `<span class="sl-chip" data-field="tiles.${ti}.items.${ii}">${renderInline(it)}</span>`)
                     .join("")}</div>`
                 : "";
               return `
                 <div class="sl-bento-tile ${spanCls} ${accentCls}"${stepAttr(t.step)}>
-                  ${t.badge ? `<div class="sl-tile-badge">${escapeHtml(t.badge)}</div>` : ""}
-                  ${t.value ? `<div class="sl-tile-value">${escapeHtml(t.value)}</div>` : ""}
-                  <h3 class="sl-tile-title">${renderInline(t.title)}</h3>
-                  ${t.body ? `<p class="sl-tile-body">${renderInline(t.body)}</p>` : ""}
+                  ${t.badge ? `<div class="sl-tile-badge" data-field="tiles.${ti}.badge">${escapeHtml(t.badge)}</div>` : ""}
+                  ${t.value ? `<div class="sl-tile-value" data-field="tiles.${ti}.value">${escapeHtml(t.value)}</div>` : ""}
+                  <h3 class="sl-tile-title" data-field="tiles.${ti}.title">${renderInline(t.title)}</h3>
+                  ${t.body ? `<p class="sl-tile-body" data-field="tiles.${ti}.body">${renderInline(t.body)}</p>` : ""}
                   ${chips}
                 </div>
               `;
@@ -326,6 +339,7 @@ function renderSlideBody(slide: Slide, index: number, deck: DeckRecord): string 
 
     case "bento-poster": {
       const tiles = (slide.tiles || []).slice(0, 4);
+      const hasPosterObj = Boolean(slide.poster);
       const poster = slide.poster || {
         kicker: slide.eyebrow || slide.subtitle,
         title: slide.title,
@@ -337,19 +351,19 @@ function renderSlideBody(slide: Slide, index: number, deck: DeckRecord): string 
         <div class="sl-bento-poster">
           <div class="sl-bp-left">
             ${tiles
-              .map((t) => {
+              .map((t, ti) => {
                 const chips = t.items?.length
                   ? `<div class="sl-bp-items">${t.items
-                      .map((it) => `<div class="sl-bp-item">${renderInline(it)}</div>`)
+                      .map((it, ii) => `<div class="sl-bp-item" data-field="tiles.${ti}.items.${ii}">${renderInline(it)}</div>`)
                       .join("")}</div>`
                   : "";
                 return `
                   <div class="sl-bp-tile"${stepAttr(t.step)}>
                     <div class="sl-bp-tile-head">
-                      <span class="sl-bp-tile-title">${renderInline(t.title)}</span>
-                      ${t.badge ? `<span class="sl-tile-badge">${escapeHtml(t.badge)}</span>` : ""}
+                      <span class="sl-bp-tile-title" data-field="tiles.${ti}.title">${renderInline(t.title)}</span>
+                      ${t.badge ? `<span class="sl-tile-badge" data-field="tiles.${ti}.badge">${escapeHtml(t.badge)}</span>` : ""}
                     </div>
-                    ${t.body ? `<p class="sl-bp-tile-body">${renderInline(t.body)}</p>` : ""}
+                    ${t.body ? `<p class="sl-bp-tile-body" data-field="tiles.${ti}.body">${renderInline(t.body)}</p>` : ""}
                     ${chips}
                   </div>
                 `;
@@ -357,11 +371,11 @@ function renderSlideBody(slide: Slide, index: number, deck: DeckRecord): string 
               .join("")}
           </div>
           <div class="sl-bp-poster">
-            ${poster.kicker ? `<div class="sl-bp-poster-kicker">${renderInline(poster.kicker)}</div>` : ""}
-            <div class="sl-bp-poster-title">${renderInline(poster.title)}</div>
-            ${poster.subtitle ? `<p class="sl-bp-poster-sub">${renderInline(poster.subtitle)}</p>` : ""}
+            ${poster.kicker ? `<div class="sl-bp-poster-kicker" data-field="${hasPosterObj ? "poster.kicker" : "eyebrow"}">${renderInline(poster.kicker)}</div>` : ""}
+            <div class="sl-bp-poster-title" data-field="${hasPosterObj ? "poster.title" : "title"}">${renderInline(poster.title)}</div>
+            ${poster.subtitle ? `<p class="sl-bp-poster-sub" data-field="${hasPosterObj ? "poster.subtitle" : "lead"}">${renderInline(poster.subtitle)}</p>` : ""}
             ${posterSvg ? `<div class="sl-bp-poster-svg">${posterSvg}</div>` : ""}
-            ${poster.badge ? `<div class="sl-bp-poster-badge">${escapeHtml(poster.badge)}</div>` : ""}
+            ${poster.badge ? `<div class="sl-bp-poster-badge" data-field="${hasPosterObj ? "poster.badge" : "partner"}">${escapeHtml(poster.badge)}</div>` : ""}
           </div>
         </div>
       `;
@@ -369,6 +383,7 @@ function renderSlideBody(slide: Slide, index: number, deck: DeckRecord): string 
 
     case "blueprint": {
       const svg = resolveSlideVisualSvg(slide, phil, 640, 310);
+      const hmBase = slide.heroMetric ? "heroMetric" : "metrics.0";
       const hm = slide.heroMetric || slide.metrics?.[0];
       const hasCols = Boolean(!svg && slide.columns?.length);
       return `
@@ -382,8 +397,8 @@ function renderSlideBody(slide: Slide, index: number, deck: DeckRecord): string 
                   ? `<div class="sl-bp-fallback-cols">${slide.columns!
                       .slice(0, 2)
                       .map(
-                        (c) =>
-                          `<div class="sl-bp-fallback-col"${stepAttr(c.step)}>${renderColumnInner(c, true)}</div>`,
+                        (c, ci) =>
+                          `<div class="sl-bp-fallback-col"${stepAttr(c.step)}>${renderColumnInner(c, true, ci)}</div>`,
                       )
                       .join("")}</div>`
                   : slide.bullets?.length
@@ -394,9 +409,9 @@ function renderSlideBody(slide: Slide, index: number, deck: DeckRecord): string 
           ${
             hm
               ? `<aside class="sl-blueprint-metric"${stepAttr(hm.step)}>
-                  <div class="sl-hero-value">${escapeHtml(hm.value)}</div>
-                  <div class="sl-hero-label">${renderInline(hm.label)}</div>
-                  ${hm.detail ? `<div class="sl-hero-detail">${renderInline(hm.detail)}</div>` : ""}
+                  <div class="sl-hero-value" data-field="${hmBase}.value">${escapeHtml(hm.value)}</div>
+                  <div class="sl-hero-label" data-field="${hmBase}.label">${renderInline(hm.label)}</div>
+                  ${hm.detail ? `<div class="sl-hero-detail" data-field="${hmBase}.detail">${renderInline(hm.detail)}</div>` : ""}
                 </aside>`
               : ""
           }
@@ -411,8 +426,8 @@ function renderSlideBody(slide: Slide, index: number, deck: DeckRecord): string 
       const bookendHtml = bookend
         ? `
           <aside class="sl-tl-bookend">
-            <div class="sl-tl-bookend-title">${renderInline(bookend.heading)}</div>
-            ${bookend.body ? `<p class="sl-tl-bookend-body">${renderInline(bookend.body)}</p>` : ""}
+            <div class="sl-tl-bookend-title" data-field="bookend.heading">${renderInline(bookend.heading)}</div>
+            ${bookend.body ? `<p class="sl-tl-bookend-body" data-field="bookend.body">${renderInline(bookend.body)}</p>` : ""}
           </aside>
         `
         : "";
@@ -421,8 +436,8 @@ function renderSlideBody(slide: Slide, index: number, deck: DeckRecord): string 
           ${
             !bookend && slide.title
               ? `<div class="sl-tl-header">
-                  ${slide.eyebrow ? `<div class="sl-eyebrow">${escapeHtml(slide.eyebrow)}</div>` : ""}
-                  <h2 class="sl-title">${renderInline(slide.title)}</h2>
+                  ${slide.eyebrow ? `<div class="sl-eyebrow" data-field="eyebrow">${escapeHtml(slide.eyebrow)}</div>` : ""}
+                  <h2 class="sl-title" data-field="title">${renderInline(slide.title)}</h2>
                 </div>`
               : ""
           }
@@ -435,9 +450,9 @@ function renderSlideBody(slide: Slide, index: number, deck: DeckRecord): string 
                   return `
                     <div class="sl-tl-node sl-tl-node--${pos}"${stepAttr(m.step)}>
                       <div class="sl-tl-card">
-                        <div class="sl-tl-date">${escapeHtml(m.date)}</div>
-                        <div class="sl-tl-title">${renderInline(m.title)}</div>
-                        ${m.detail ? `<div class="sl-tl-detail">${renderInline(m.detail)}</div>` : ""}
+                        <div class="sl-tl-date" data-field="milestones.${idx}.date">${escapeHtml(m.date)}</div>
+                        <div class="sl-tl-title" data-field="milestones.${idx}.title">${renderInline(m.title)}</div>
+                        ${m.detail ? `<div class="sl-tl-detail" data-field="milestones.${idx}.detail">${renderInline(m.detail)}</div>` : ""}
                       </div>
                       <div class="sl-tl-stem" aria-hidden="true"></div>
                       <div class="sl-tl-dot" aria-hidden="true"></div>
@@ -476,12 +491,12 @@ function renderSlideBody(slide: Slide, index: number, deck: DeckRecord): string 
                       ? `<div class="sl-side-metrics">${slide.metrics
                           .slice(0, 4)
                           .map(
-                            (m) => `
+                            (m, mi) => `
                             <div class="sl-side-metric"${stepAttr(m.step)}>
-                              ${m.index ? `<div class="sl-metric-idx">${escapeHtml(m.index)}</div>` : ""}
-                              <div class="sl-metric-value sl-metric-value--sm">${escapeHtml(m.value)}</div>
-                              <div class="sl-metric-label">${renderInline(m.label)}</div>
-                              ${m.detail ? `<div class="sl-metric-detail">${renderInline(m.detail)}</div>` : ""}
+                              ${m.index ? `<div class="sl-metric-idx" data-field="metrics.${mi}.index">${escapeHtml(m.index)}</div>` : ""}
+                              <div class="sl-metric-value sl-metric-value--sm" data-field="metrics.${mi}.value">${escapeHtml(m.value)}</div>
+                              <div class="sl-metric-label" data-field="metrics.${mi}.label">${renderInline(m.label)}</div>
+                              ${m.detail ? `<div class="sl-metric-detail" data-field="metrics.${mi}.detail">${renderInline(m.detail)}</div>` : ""}
                             </div>
                           `,
                           )
@@ -512,16 +527,16 @@ function renderSlideBody(slide: Slide, index: number, deck: DeckRecord): string 
         <div class="sl-mod-grid ${gridCls}">
           ${tiles
             .map(
-              (t) => `
+              (t, ti) => `
               <div class="sl-mod-card ${t.accent ? "sl-mod-card--accent" : ""}"${stepAttr(t.step)}>
-                ${t.badge ? `<div class="sl-tile-badge">${escapeHtml(t.badge)}</div>` : ""}
-                ${t.value ? `<div class="sl-tile-value">${escapeHtml(t.value)}</div>` : ""}
-                <h3 class="sl-tile-title">${renderInline(t.title)}</h3>
-                ${t.body ? `<p class="sl-tile-body">${renderInline(t.body)}</p>` : ""}
+                ${t.badge ? `<div class="sl-tile-badge" data-field="tiles.${ti}.badge">${escapeHtml(t.badge)}</div>` : ""}
+                ${t.value ? `<div class="sl-tile-value" data-field="tiles.${ti}.value">${escapeHtml(t.value)}</div>` : ""}
+                <h3 class="sl-tile-title" data-field="tiles.${ti}.title">${renderInline(t.title)}</h3>
+                ${t.body ? `<p class="sl-tile-body" data-field="tiles.${ti}.body">${renderInline(t.body)}</p>` : ""}
                 ${
                   t.items?.length
                     ? `<div class="sl-chip-grid">${t.items
-                        .map((it) => `<span class="sl-chip">${renderInline(it)}</span>`)
+                        .map((it, ii) => `<span class="sl-chip" data-field="tiles.${ti}.items.${ii}">${renderInline(it)}</span>`)
                         .join("")}</div>`
                     : ""
                 }
@@ -542,8 +557,8 @@ function renderSlideBody(slide: Slide, index: number, deck: DeckRecord): string 
         <div class="sl-two-col">
           ${cols
             .map(
-              (col) =>
-                `<div class="sl-col-card"${stepAttr(col.step)}>${renderColumnInner(col, true)}</div>`,
+              (col, ci) =>
+                `<div class="sl-col-card"${stepAttr(col.step)}>${renderColumnInner(col, true, ci)}</div>`,
             )
             .join("")}
           ${cols.length === 1 && svg ? `<div class="sl-col-card sl-col-card--svg"><div class="sl-svg-wrap">${svg}</div></div>` : ""}
@@ -563,12 +578,12 @@ function renderSlideBody(slide: Slide, index: number, deck: DeckRecord): string 
             <div class="sl-metrics-quad">
               ${metrics
                 .map(
-                  (m) => `
+                  (m, mi) => `
                   <div class="sl-quad-item"${stepAttr(m.step)}>
-                    ${m.index ? `<div class="sl-metric-idx">${escapeHtml(m.index)}</div>` : ""}
-                    <div class="sl-metric-value">${escapeHtml(m.value)}</div>
-                    <div class="sl-metric-label">${renderInline(m.label)}</div>
-                    ${m.detail ? `<div class="sl-metric-detail">${renderInline(m.detail)}</div>` : ""}
+                    ${m.index ? `<div class="sl-metric-idx" data-field="metrics.${mi}.index">${escapeHtml(m.index)}</div>` : ""}
+                    <div class="sl-metric-value" data-field="metrics.${mi}.value">${escapeHtml(m.value)}</div>
+                    <div class="sl-metric-label" data-field="metrics.${mi}.label">${renderInline(m.label)}</div>
+                    ${m.detail ? `<div class="sl-metric-detail" data-field="metrics.${mi}.detail">${renderInline(m.detail)}</div>` : ""}
                   </div>
                 `,
                 )
@@ -589,12 +604,12 @@ function renderSlideBody(slide: Slide, index: number, deck: DeckRecord): string 
         <div class="sl-metrics ${colsClass}">
           ${metrics
             .map(
-              (m) => `
+              (m, mi) => `
               <div class="sl-metric-card"${stepAttr(m.step)}>
-                ${m.index ? `<div class="sl-metric-idx">${escapeHtml(m.index)}</div>` : ""}
-                <div class="sl-metric-value">${escapeHtml(m.value)}</div>
-                <div class="sl-metric-label">${renderInline(m.label)}</div>
-                ${m.detail ? `<div class="sl-metric-detail">${renderInline(m.detail)}</div>` : ""}
+                ${m.index ? `<div class="sl-metric-idx" data-field="metrics.${mi}.index">${escapeHtml(m.index)}</div>` : ""}
+                <div class="sl-metric-value" data-field="metrics.${mi}.value">${escapeHtml(m.value)}</div>
+                <div class="sl-metric-label" data-field="metrics.${mi}.label">${renderInline(m.label)}</div>
+                ${m.detail ? `<div class="sl-metric-detail" data-field="metrics.${mi}.detail">${renderInline(m.detail)}</div>` : ""}
               </div>
             `,
             )
@@ -613,15 +628,15 @@ function renderSlideBody(slide: Slide, index: number, deck: DeckRecord): string 
           <div class="sl-code-box">
             ${
               slide.codeLanguage
-                ? `<div class="sl-code-lang">${escapeHtml(slide.codeLanguage)}</div>`
+                ? `<div class="sl-code-lang" data-field="codeLanguage">${escapeHtml(slide.codeLanguage)}</div>`
                 : ""
             }
-            <pre class="sl-code-pre"><code>${escapeHtml(slide.code || "")}</code></pre>
+            <pre class="sl-code-pre"><code data-field="code" data-multiline="1">${escapeHtml(slide.code || "")}</code></pre>
           </div>
           ${
             hasSideNotes
               ? `<div class="sl-code-aside">
-                  ${slide.codeCaption ? `<p class="sl-col-body">${renderInline(slide.codeCaption)}</p>` : ""}
+                  ${slide.codeCaption ? `<p class="sl-col-body" data-field="codeCaption">${renderInline(slide.codeCaption)}</p>` : ""}
                   ${slide.bullets?.length ? renderBulletsList(slide.bullets, true, Boolean(slide.stepBullets)) : ""}
                 </div>`
               : ""
@@ -632,16 +647,17 @@ function renderSlideBody(slide: Slide, index: number, deck: DeckRecord): string 
     }
 
     case "quote": {
+      const quoteField = slide.quote ? "quote" : slide.subtitle ? "subtitle" : "title";
       const quoteText = slide.quote || slide.subtitle || slide.title;
       const showTitle = Boolean(slide.quote && slide.title && slide.title !== slide.quote);
       return `
         <div class="sl-quote-wrap">
-          ${slide.eyebrow ? `<div class="sl-eyebrow">${escapeHtml(slide.eyebrow)}</div>` : ""}
-          ${showTitle ? `<div class="sl-quote-kicker">${renderInline(slide.title)}</div>` : ""}
-          <blockquote class="sl-quote-text">“${renderInline(quoteText)}”</blockquote>
+          ${slide.eyebrow ? `<div class="sl-eyebrow" data-field="eyebrow">${escapeHtml(slide.eyebrow)}</div>` : ""}
+          ${showTitle ? `<div class="sl-quote-kicker" data-field="title">${renderInline(slide.title)}</div>` : ""}
+          <blockquote class="sl-quote-text">“<span data-field="${quoteField}">${renderInline(quoteText)}</span>”</blockquote>
           ${
             slide.attribution
-              ? `<div class="sl-quote-attr">— ${escapeHtml(slide.attribution)}</div>`
+              ? `<div class="sl-quote-attr">— <span data-field="attribution">${escapeHtml(slide.attribution)}</span></div>`
               : ""
           }
         </div>
@@ -655,14 +671,14 @@ function renderSlideBody(slide: Slide, index: number, deck: DeckRecord): string 
           <div class="sl-table-wrap">
             <table class="sl-table">
               <thead>
-                <tr>${tbl.headers.map((h) => `<th>${renderInline(h)}</th>`).join("")}</tr>
+                <tr>${tbl.headers.map((h, hi) => `<th data-field="table.headers.${hi}">${renderInline(h)}</th>`).join("")}</tr>
               </thead>
               <tbody>
                 ${tbl.rows
                   .map(
                     (row, rIdx) => `
                     <tr class="${tbl.highlightRow === rIdx ? "sl-row-highlight" : ""}">
-                      ${row.map((cell) => `<td>${renderInline(cell)}</td>`).join("")}
+                      ${row.map((cell, cIdx) => `<td data-field="table.rows.${rIdx}.${cIdx}">${renderInline(cell)}</td>`).join("")}
                     </tr>
                   `,
                   )
@@ -706,7 +722,7 @@ export function renderSlideInnerHtml(
     (deck.philosophy === "apple-keynote" && slide.layout === "billboard");
 
   const leftFooter = slide.source
-    ? `<span class="sl-footer-source">${escapeHtml(slide.source)}</span>`
+    ? `<span class="sl-footer-source" data-field="source">${escapeHtml(slide.source)}</span>`
     : `<span class="sl-footer-deck">${escapeHtml(deck.title)}</span>`;
 
   const footer = hideFooter
@@ -803,6 +819,29 @@ export const SLIDE_CANVAS_CSS = `
 .sl-canvas[data-philosophy="karpathy-whiteboard"]:not([data-static="1"]) .sl-flow {
   stroke-dasharray: 8 6;
   animation: sl-dash-flow 1.8s linear infinite;
+}
+
+.sl-canvas[data-editing="1"] .sl-step-hidden {
+  opacity: 1 !important;
+  transform: none !important;
+  pointer-events: auto !important;
+}
+.sl-canvas[data-editing="1"] [data-field] {
+  cursor: text;
+  border-radius: 4px;
+  transition: outline-color 120ms ease, background-color 120ms ease;
+}
+.sl-canvas[data-editing="1"] [data-field]:hover {
+  outline: 1.5px dashed var(--sl-accent);
+  outline-offset: 3px;
+}
+.sl-canvas[data-editing="1"] [data-field]:focus {
+  outline: 2px solid var(--sl-accent);
+  outline-offset: 3px;
+  background: var(--sl-accent-soft);
+}
+.sl-canvas[data-editing="1"] .sl-svg-wrap {
+  cursor: pointer;
 }
 
 @media (prefers-reduced-motion: reduce) {

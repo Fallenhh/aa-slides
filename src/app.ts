@@ -4,6 +4,7 @@ import {
   applyDocumentTheme,
   applyHostStyleVariables,
 } from "@modelcontextprotocol/ext-apps";
+import { getSlideField, setSlideField } from "./fields.js";
 import {
   SLIDE_HEIGHT,
   SLIDE_WIDTH,
@@ -17,10 +18,13 @@ import {
   PHILOSOPHIES,
   type PublicationRecord,
   type PublisherInfo,
+  type Slide,
   type ViewerPayload,
   getPrimaryRemotePublication,
   normalizePhilosophy,
 } from "./schema.js";
+
+const MAX_UNDO = 30;
 
 interface AppState {
   deck: DeckRecord | null;
@@ -29,12 +33,19 @@ interface AppState {
   current: number;
   step: number;
   lastRenderedKey: string;
+  renderRev: number;
   gridOpen: boolean;
   notesOpen: boolean;
+  editMode: boolean;
   exportMenuOpen: boolean;
   loading: boolean;
   loadingTitle: string;
   busyPublisherId: string | null;
+  saving: boolean;
+  undoStack: Slide[][];
+  redoStack: Slide[][];
+  attachedSlideKey: string | null;
+  dragFromIdx: number | null;
   statusText: string;
   statusKind: "muted" | "ok" | "err";
   hostContext: McpUiHostContext | undefined;
@@ -47,24 +58,35 @@ const state: AppState = {
   current: 0,
   step: 0,
   lastRenderedKey: "",
+  renderRev: 0,
   gridOpen: false,
   notesOpen: false,
+  editMode: false,
   exportMenuOpen: false,
   loading: true,
   loadingTitle: "",
   busyPublisherId: null,
+  saving: false,
+  undoStack: [],
+  redoStack: [],
+  attachedSlideKey: null,
+  dragFromIdx: null,
   statusText: "",
   statusKind: "muted",
   hostContext: undefined,
 };
 
-const app = new App({ name: "aa-slides", version: "0.4.0" }, {});
+const app = new App({ name: "aa-slides", version: "0.5.0" }, {});
 
 // DOM elements
 const shellEl = document.getElementById("app-shell") as HTMLElement;
 const deckSelect = document.getElementById("deck-select") as HTMLSelectElement;
 const deckTitleEl = document.getElementById("deck-title") as HTMLElement;
 const philosophyBadge = document.getElementById("philosophy-badge") as HTMLElement;
+const btnUndo = document.getElementById("btn-undo") as HTMLButtonElement;
+const btnRedo = document.getElementById("btn-redo") as HTMLButtonElement;
+const btnEdit = document.getElementById("btn-edit") as HTMLButtonElement;
+const btnAskAi = document.getElementById("btn-ask-ai") as HTMLButtonElement;
 const btnGrid = document.getElementById("btn-grid") as HTMLButtonElement;
 const btnNotes = document.getElementById("btn-notes") as HTMLButtonElement;
 const exportDropdown = document.getElementById("export-dropdown") as HTMLElement;
@@ -82,17 +104,53 @@ const emptyDesc = document.getElementById("empty-desc") as HTMLElement;
 const btnSample = document.getElementById("btn-sample") as HTMLButtonElement;
 const gridView = document.getElementById("grid-view") as HTMLElement;
 const notesBar = document.getElementById("notes-bar") as HTMLElement;
+const notesView = document.getElementById("notes-view") as HTMLElement;
+const notesEditor = document.getElementById("notes-editor") as HTMLTextAreaElement;
 const btnPrev = document.getElementById("btn-prev") as HTMLButtonElement;
 const btnNext = document.getElementById("btn-next") as HTMLButtonElement;
 const counterEl = document.getElementById("counter") as HTMLElement;
 const progressFill = document.getElementById("progress-fill") as HTMLElement;
 const statusEl = document.getElementById("status-text") as HTMLElement;
 
+let persistChain: Promise<void> = Promise.resolve();
+let saveSeq = 0;
+
 function setStatus(text: string, kind: "muted" | "ok" | "err" = "muted"): void {
   state.statusText = text;
   state.statusKind = kind;
   statusEl.textContent = text;
   statusEl.dataset.kind = kind;
+}
+
+function defaultIdleHint(): string {
+  if (state.gridOpen) return "Drag to reorder · ←/→/⧉/×";
+  if (state.editMode) return "Edit mode · click text · Esc done";
+  return "← / → navigate · E edit · G grid";
+}
+
+function cloneSlides(slides: Slide[]): Slide[] {
+  return JSON.parse(JSON.stringify(slides)) as Slide[];
+}
+
+function pushUndoSnapshot(): void {
+  if (!state.deck) return;
+  state.undoStack.push(cloneSlides(state.deck.slides));
+  if (state.undoStack.length > MAX_UNDO) {
+    state.undoStack.shift();
+  }
+  state.redoStack = [];
+}
+
+function generateLocalSlideId(slides: Slide[]): string {
+  const existing = new Set(slides.map((s) => s.id));
+  let n = slides.length + 1;
+  while (existing.has(`s-${n}`)) n += 1;
+  return `s-${n}`;
+}
+
+function computeRenderKey(): string {
+  if (!state.deck) return "";
+  return `${state.deck.id}:${state.deck.updatedAt}:${state.renderRev}:${state.current}:${state.editMode ? "edit" : "view"}`;
 }
 
 function getActiveRemotePublisher(): PublisherInfo | undefined {
@@ -103,10 +161,16 @@ function getLocalPublishers(): PublisherInfo[] {
   return state.publishers.filter((p) => p.kind === "local");
 }
 
+function isFocusInsideEditor(): boolean {
+  const active = document.activeElement as HTMLElement | null;
+  if (!active) return false;
+  return active === notesEditor || (slideCanvas.contains(active) && active.isContentEditable);
+}
+
 function applySteps(): void {
   slideCanvas.querySelectorAll("[data-step]").forEach((el) => {
     const req = parseInt(el.getAttribute("data-step") || "0", 10);
-    el.classList.toggle("sl-step-hidden", req > state.step);
+    el.classList.toggle("sl-step-hidden", !state.editMode && req > state.step);
   });
 }
 
@@ -155,44 +219,486 @@ function fitStage(): void {
   stageScaler.style.transform = `scale(${scale})`;
 }
 
+function enqueuePersist(
+  toolName: "app_patch_slide" | "app_mutate_slides",
+  args: Record<string, unknown>,
+  okMessage: string,
+): void {
+  const mySeq = ++saveSeq;
+  state.saving = true;
+  setStatus("Saving…", "muted");
+  persistChain = persistChain
+    .catch(() => {})
+    .then(async () => {
+      try {
+        const res = await app.callServerTool({
+          name: toolName,
+          arguments: args,
+        });
+        if (res.isError) {
+          const errMsg =
+            res.content?.[0] && "text" in res.content[0]
+              ? res.content[0].text
+              : "Save failed";
+          if (mySeq === saveSeq) {
+            state.saving = false;
+            setStatus(errMsg, "err");
+          }
+          return;
+        }
+        const sc = res.structuredContent as unknown as ViewerPayload | undefined;
+        if (mySeq === saveSeq) {
+          if (sc?.deck) {
+            state.deck = sc.deck;
+            state.lastRenderedKey = computeRenderKey();
+          }
+          if (sc?.decks) state.decks = sc.decks;
+          if (sc?.publishers) state.publishers = sc.publishers;
+          state.saving = false;
+          setStatus(okMessage, "ok");
+          if (isFocusInsideEditor()) {
+            renderDeckSelector();
+            renderEditControls(state.deck, Boolean(state.deck && state.deck.slides.length > 0));
+          } else {
+            render();
+          }
+        }
+      } catch (err) {
+        if (mySeq === saveSeq) {
+          state.saving = false;
+          const msg = err instanceof Error ? err.message : String(err);
+          setStatus(`Save error: ${msg}`, "err");
+        }
+      }
+    });
+}
+
+function commitSlideFieldEdit(fieldPath: string, nextValue: string, nextFocusField?: string): void {
+  if (!state.deck) return;
+  const idx = state.current;
+  const slide = state.deck.slides[idx];
+  if (!slide) return;
+
+  pushUndoSnapshot();
+
+  let updatedSlide: Slide;
+  if (fieldPath === "notes" && nextValue.trim() === "") {
+    updatedSlide = JSON.parse(JSON.stringify(slide)) as Slide;
+    delete updatedSlide.notes;
+  } else {
+    updatedSlide = setSlideField(slide, fieldPath, nextValue);
+  }
+
+  state.deck.slides[idx] = updatedSlide;
+  state.renderRev += 1;
+  render();
+
+  if (nextFocusField && state.editMode && !state.gridOpen) {
+    const escaped = nextFocusField.replace(/["\\]/g, "\\$&");
+    const target = slideCanvas.querySelector<HTMLElement>(`[data-field="${escaped}"]`);
+    target?.focus();
+  }
+
+  enqueuePersist(
+    "app_patch_slide",
+    {
+      deckId: state.deck.id,
+      slideIndex: idx,
+      slide: updatedSlide,
+    },
+    `Saved slide #${idx + 1}`,
+  );
+}
+
+function bindInlineEditing(): void {
+  if (!state.editMode || !state.deck) return;
+
+  slideCanvas.querySelectorAll<HTMLElement>("[data-field]").forEach((el) => {
+    const multiline = el.dataset.multiline === "1";
+    el.setAttribute("contenteditable", "true");
+    el.setAttribute("spellcheck", multiline ? "false" : "true");
+
+    el.addEventListener("focus", () => {
+      if (!state.deck || !state.editMode) return;
+      const slide = state.deck.slides[state.current];
+      const fieldPath = el.dataset.field || "";
+      const raw = getSlideField(slide, fieldPath);
+      el.dataset.origRaw = raw;
+      el.dataset.cancelled = "0";
+      if (el.children.length > 0 || el.textContent !== raw) {
+        el.textContent = raw;
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        range.collapse(false);
+        const sel = window.getSelection();
+        sel?.removeAllRanges();
+        sel?.addRange(range);
+      }
+    });
+
+    el.addEventListener("paste", (e) => {
+      e.preventDefault();
+      const text = e.clipboardData?.getData("text/plain") ?? "";
+      const clean = multiline ? text : text.replace(/\r?\n/g, " ");
+      document.execCommand("insertText", false, clean);
+    });
+
+    el.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        el.dataset.cancelled = "1";
+        el.textContent = el.dataset.origRaw ?? "";
+        el.blur();
+      } else if (e.key === "Enter" && !multiline) {
+        e.preventDefault();
+        e.stopPropagation();
+        el.blur();
+      }
+    });
+
+    el.addEventListener("blur", (e) => {
+      if (!state.deck) return;
+      const fieldPath = el.dataset.field || "";
+      const origRaw = el.dataset.origRaw ?? "";
+      const related = e.relatedTarget as HTMLElement | null;
+      const nextFocusField =
+        related && slideCanvas.contains(related) ? related.dataset.field : undefined;
+
+      if (el.dataset.cancelled === "1") {
+        state.renderRev += 1;
+        render();
+        return;
+      }
+
+      const nextRaw = multiline
+        ? (el.innerText ?? el.textContent ?? "").replace(/\r\n/g, "\n")
+        : (el.textContent ?? "").replace(/\r?\n/g, " ").trim();
+
+      if (nextRaw === origRaw) {
+        state.renderRev += 1;
+        render();
+        if (nextFocusField && state.editMode && !state.gridOpen) {
+          const escaped = nextFocusField.replace(/["\\]/g, "\\$&");
+          slideCanvas.querySelector<HTMLElement>(`[data-field="${escaped}"]`)?.focus();
+        }
+        return;
+      }
+
+      if (fieldPath === "title" && !nextRaw) {
+        setStatus("Slide title cannot be empty.", "err");
+        state.renderRev += 1;
+        render();
+        return;
+      }
+
+      commitSlideFieldEdit(fieldPath, nextRaw, nextFocusField);
+    });
+  });
+
+  slideCanvas.querySelectorAll<HTMLElement>(".sl-svg-wrap").forEach((wrap) => {
+    wrap.addEventListener("click", (e) => {
+      if (!state.editMode) return;
+      e.stopPropagation();
+      setStatus("Use 'Ask AI' to edit SVG diagrams or charts via patch_slide.", "muted");
+    });
+  });
+}
+
+function mutateSlides(
+  action: "reorder" | "duplicate" | "delete",
+  opts: { fromIndex?: number; toIndex?: number; slideIndex?: number },
+): void {
+  if (!state.deck) return;
+  const slides = state.deck.slides;
+
+  if (action === "reorder") {
+    const from = opts.fromIndex ?? -1;
+    const to = opts.toIndex ?? -1;
+    if (from < 0 || from >= slides.length || to < 0 || to >= slides.length || from === to) {
+      return;
+    }
+    pushUndoSnapshot();
+    const [moved] = slides.splice(from, 1);
+    slides.splice(to, 0, moved);
+    state.current = to;
+    state.renderRev += 1;
+    render();
+    enqueuePersist(
+      "app_mutate_slides",
+      {
+        deckId: state.deck.id,
+        action: "reorder",
+        fromIndex: from,
+        toIndex: to,
+        focusIndex: to,
+      },
+      `Moved slide to #${to + 1}`,
+    );
+  } else if (action === "duplicate") {
+    const idx = opts.slideIndex ?? -1;
+    if (idx < 0 || idx >= slides.length) return;
+    pushUndoSnapshot();
+    const copy: Slide = {
+      ...(JSON.parse(JSON.stringify(slides[idx])) as Slide),
+      id: generateLocalSlideId(slides),
+    };
+    slides.splice(idx + 1, 0, copy);
+    state.current = idx + 1;
+    state.renderRev += 1;
+    render();
+    enqueuePersist(
+      "app_mutate_slides",
+      {
+        deckId: state.deck.id,
+        action: "duplicate",
+        slideIndex: idx,
+        focusIndex: idx + 1,
+      },
+      `Duplicated slide #${idx + 1}`,
+    );
+  } else if (action === "delete") {
+    const idx = opts.slideIndex ?? -1;
+    if (idx < 0 || idx >= slides.length) return;
+    if (slides.length <= 1) {
+      setStatus("Cannot delete the last remaining slide.", "err");
+      return;
+    }
+    pushUndoSnapshot();
+    slides.splice(idx, 1);
+    state.current = Math.max(0, Math.min(slides.length - 1, idx));
+    state.renderRev += 1;
+    render();
+    enqueuePersist(
+      "app_mutate_slides",
+      {
+        deckId: state.deck.id,
+        action: "delete",
+        slideIndex: idx,
+        focusIndex: state.current,
+      },
+      `Deleted slide #${idx + 1}`,
+    );
+  }
+}
+
+function performUndo(): void {
+  if (!state.deck || state.undoStack.length === 0) return;
+  const prevSlides = state.undoStack.pop()!;
+  state.redoStack.push(cloneSlides(state.deck.slides));
+  state.deck.slides = prevSlides;
+  state.current = Math.max(0, Math.min(prevSlides.length - 1, state.current));
+  state.renderRev += 1;
+  render();
+  enqueuePersist(
+    "app_mutate_slides",
+    {
+      deckId: state.deck.id,
+      action: "replace_all",
+      slides: prevSlides,
+      focusIndex: state.current,
+    },
+    "Undone",
+  );
+}
+
+function performRedo(): void {
+  if (!state.deck || state.redoStack.length === 0) return;
+  const nextSlides = state.redoStack.pop()!;
+  state.undoStack.push(cloneSlides(state.deck.slides));
+  state.deck.slides = nextSlides;
+  state.current = Math.max(0, Math.min(nextSlides.length - 1, state.current));
+  state.renderRev += 1;
+  render();
+  enqueuePersist(
+    "app_mutate_slides",
+    {
+      deckId: state.deck.id,
+      action: "replace_all",
+      slides: nextSlides,
+      focusIndex: state.current,
+    },
+    "Redone",
+  );
+}
+
+function currentSlideAttachKey(deck: DeckRecord | null): string | null {
+  if (!deck || deck.slides.length === 0) return null;
+  const idx = Math.max(0, Math.min(deck.slides.length - 1, state.current));
+  const slide = deck.slides[idx];
+  return `${deck.id}:${idx}:${slide.id}`;
+}
+
+function buildSlideContextMarkdown(deck: DeckRecord, slideIndex: number): string {
+  const slide = deck.slides[slideIndex];
+  return [
+    `[aa-slides attached slide context]`,
+    `- deckId: ${deck.id}`,
+    `- deckTitle: ${deck.title}`,
+    `- lockedPhilosophy: ${deck.philosophy} (IMMUTABLE — never switch philosophy)`,
+    `- slideIndex: ${slideIndex} (slide ${slideIndex + 1} of ${deck.slides.length})`,
+    `- slideId: ${slide.id}`,
+    `- layout: ${slide.layout}`,
+    ``,
+    `Use \`patch_slide\` with \`deckId: "${deck.id}"\`, \`action: "update"\`, and \`slideIndex: ${slideIndex}\` to apply the user's requested edits to this slide without regenerating the whole deck.`,
+    ``,
+    `Current slide JSON:`,
+    "```json",
+    JSON.stringify(slide, null, 2),
+    "```",
+  ].join("\n");
+}
+
+async function clearAskAiContext(silent = false): Promise<void> {
+  const wasAttached = state.attachedSlideKey !== null;
+  state.attachedSlideKey = null;
+  if (wasAttached && app.getHostCapabilities()?.updateModelContext) {
+    try {
+      await app.updateModelContext({ content: [] });
+    } catch {
+      // Ignore host context clear errors
+    }
+  }
+  if (!silent && wasAttached) {
+    setStatus("Cleared attached slide context", "muted");
+    render();
+  }
+}
+
+async function handleAskAiToggle(): Promise<void> {
+  if (!state.deck || !app.getHostCapabilities()?.updateModelContext) return;
+  const key = currentSlideAttachKey(state.deck);
+  if (!key) return;
+
+  if (state.attachedSlideKey === key) {
+    await clearAskAiContext(false);
+    return;
+  }
+
+  try {
+    const markdown = buildSlideContextMarkdown(state.deck, state.current);
+    await app.updateModelContext({
+      content: [{ type: "text", text: markdown }],
+    });
+    state.attachedSlideKey = key;
+    setStatus(`Attached slide #${state.current + 1} — describe your edit in chat`, "ok");
+    render();
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    setStatus(`Could not attach slide: ${msg}`, "err");
+  }
+}
+
 function renderGrid(): void {
   const deck = state.deck;
   if (!deck) return;
   const phil = normalizePhilosophy(deck.philosophy);
+  const total = deck.slides.length;
 
   gridView.innerHTML = deck.slides
     .map((slide, idx) => {
-      const inner = renderSlideInnerHtml(slide, idx, deck.slides.length, deck);
+      const inner = renderSlideInnerHtml(slide, idx, total, deck);
       const activeCls = idx === state.current ? " active" : "";
       return `
-        <button type="button" class="thumb-card${activeCls}" data-idx="${idx}">
+        <div class="thumb-card${activeCls}" role="button" tabindex="0" draggable="true" data-idx="${idx}">
           <div class="thumb-frame">
             <div class="thumb-scaler">
               <div class="sl-canvas" data-philosophy="${phil}" data-static="1">${inner}</div>
             </div>
           </div>
-          <div class="thumb-meta">
-            <span class="thumb-num">${idx + 1}.</span>
-            <span class="thumb-title">${escapeHtml(slide.title)}</span>
+          <div class="thumb-footer">
+            <div class="thumb-meta">
+              <span class="thumb-num">${idx + 1}.</span>
+              <span class="thumb-title">${escapeHtml(slide.title)}</span>
+            </div>
+            <div class="thumb-actions">
+              <button type="button" class="thumb-act" data-act="left" data-idx="${idx}" title="Move left"${idx === 0 ? " disabled" : ""}>←</button>
+              <button type="button" class="thumb-act" data-act="right" data-idx="${idx}" title="Move right"${idx === total - 1 ? " disabled" : ""}>→</button>
+              <button type="button" class="thumb-act" data-act="dup" data-idx="${idx}" title="Duplicate slide">⧉</button>
+              <button type="button" class="thumb-act thumb-act--danger" data-act="del" data-idx="${idx}" title="Delete slide"${total <= 1 ? " disabled" : ""}>×</button>
+            </div>
           </div>
-        </button>
+        </div>
       `;
     })
     .join("");
 
   requestAnimationFrame(() => {
-    gridView.querySelectorAll<HTMLButtonElement>(".thumb-card").forEach((card) => {
+    gridView.querySelectorAll<HTMLElement>(".thumb-card").forEach((card) => {
+      const idx = Number(card.dataset.idx);
       const frame = card.querySelector<HTMLElement>(".thumb-frame");
       const scaler = card.querySelector<HTMLElement>(".thumb-scaler");
       if (frame && scaler) {
         const scale = (frame.clientWidth || 200) / SLIDE_WIDTH;
         scaler.style.transform = `scale(${scale})`;
       }
-      card.addEventListener("click", () => {
-        state.current = Number(card.dataset.idx);
+
+      card.addEventListener("click", (e) => {
+        if ((e.target as HTMLElement).closest(".thumb-actions")) return;
+        state.current = idx;
         state.step = 0;
         state.gridOpen = false;
         render();
+      });
+
+      card.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          if ((e.target as HTMLElement).closest(".thumb-actions")) return;
+          e.preventDefault();
+          state.current = idx;
+          state.step = 0;
+          state.gridOpen = false;
+          render();
+        }
+      });
+
+      card.addEventListener("dragstart", (e) => {
+        state.dragFromIdx = idx;
+        card.classList.add("is-dragging");
+        if (e.dataTransfer) {
+          e.dataTransfer.effectAllowed = "move";
+          e.dataTransfer.setData("text/plain", String(idx));
+        }
+      });
+
+      card.addEventListener("dragover", (e) => {
+        if (state.dragFromIdx === null || state.dragFromIdx === idx) return;
+        e.preventDefault();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+        card.classList.add("is-drag-over");
+      });
+
+      card.addEventListener("dragleave", () => {
+        card.classList.remove("is-drag-over");
+      });
+
+      card.addEventListener("drop", (e) => {
+        e.preventDefault();
+        card.classList.remove("is-drag-over");
+        const fromIdx = state.dragFromIdx;
+        state.dragFromIdx = null;
+        if (fromIdx !== null && fromIdx !== idx) {
+          mutateSlides("reorder", { fromIndex: fromIdx, toIndex: idx });
+        }
+      });
+
+      card.addEventListener("dragend", () => {
+        state.dragFromIdx = null;
+        gridView.querySelectorAll(".thumb-card").forEach((c) => {
+          c.classList.remove("is-dragging", "is-drag-over");
+        });
+      });
+    });
+
+    gridView.querySelectorAll<HTMLButtonElement>(".thumb-act").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const act = btn.dataset.act;
+        const idx = Number(btn.dataset.idx);
+        if (act === "left") mutateSlides("reorder", { fromIndex: idx, toIndex: idx - 1 });
+        else if (act === "right") mutateSlides("reorder", { fromIndex: idx, toIndex: idx + 1 });
+        else if (act === "dup") mutateSlides("duplicate", { slideIndex: idx });
+        else if (act === "del") mutateSlides("delete", { slideIndex: idx });
       });
     });
   });
@@ -218,6 +724,37 @@ function renderDeckSelector(): void {
   }
 }
 
+function renderEditControls(deck: DeckRecord | null, hasDeck: boolean): void {
+  const showUndoRedo =
+    hasDeck &&
+    (state.editMode || state.gridOpen || state.undoStack.length > 0 || state.redoStack.length > 0);
+  btnUndo.hidden = !showUndoRedo;
+  btnRedo.hidden = !showUndoRedo;
+  btnUndo.disabled = state.undoStack.length === 0;
+  btnRedo.disabled = state.redoStack.length === 0;
+
+  btnEdit.hidden = !hasDeck;
+  btnEdit.disabled = !hasDeck;
+  btnEdit.setAttribute("aria-pressed", String(state.editMode));
+  btnEdit.textContent = state.editMode ? "Done" : "Edit";
+  btnEdit.title = state.editMode
+    ? "Exit inline edit mode (Esc)"
+    : "Inline edit slide text and speaker notes (E)";
+
+  const canAttach = hasDeck && Boolean(app.getHostCapabilities()?.updateModelContext);
+  btnAskAi.hidden = !canAttach;
+  if (canAttach && deck) {
+    const key = currentSlideAttachKey(deck);
+    const attached = Boolean(key && state.attachedSlideKey === key);
+    btnAskAi.setAttribute("aria-pressed", String(attached));
+    btnAskAi.classList.toggle("ctrl-btn--attached", attached);
+    btnAskAi.textContent = attached ? `✓ #${state.current + 1}` : "Ask AI";
+    btnAskAi.title = attached
+      ? `Slide #${state.current + 1} attached to next chat message (click to clear)`
+      : `Attach slide #${state.current + 1} to your next chat message for targeted patch_slide editing`;
+  }
+}
+
 function renderPublisherControls(deck: DeckRecord | null, hasDeck: boolean): void {
   const remotePub = getActiveRemotePublisher();
   const localPubs = getLocalPublishers();
@@ -235,7 +772,9 @@ function renderPublisherControls(deck: DeckRecord | null, hasDeck: boolean): voi
       exportMenu.innerHTML = localPubs
         .map((p) => {
           const disabledAttr = p.available ? "" : " disabled";
-          const titleAttr = p.reason ? ` title="${escapeHtml(p.reason)}"` : ` title="${escapeHtml(p.name)}"`;
+          const titleAttr = p.reason
+            ? ` title="${escapeHtml(p.reason)}"`
+            : ` title="${escapeHtml(p.name)}"`;
           const hint = p.available ? "" : " (unavailable)";
           return `<button type="button" class="menu-item" data-pub-id="${escapeHtml(p.id)}" data-pub-label="${escapeHtml(p.shortLabel)}"${disabledAttr}${titleAttr}>${escapeHtml(p.shortLabel)}${hint}</button>`;
         })
@@ -275,9 +814,7 @@ function renderPublisherControls(deck: DeckRecord | null, hasDeck: boolean): voi
   if (primaryRemote?.url) {
     btnOpenLink.hidden = false;
     btnOpenLink.title = primaryRemote.url;
-    btnOpenLink.textContent = primaryRemote.slug
-      ? `/${primaryRemote.slug} ↗`
-      : "Open ↗";
+    btnOpenLink.textContent = primaryRemote.slug ? `/${primaryRemote.slug} ↗` : "Open ↗";
   } else {
     btnOpenLink.hidden = true;
   }
@@ -301,6 +838,7 @@ function render(): void {
 
   btnGrid.disabled = !hasDeck;
   btnGrid.setAttribute("aria-pressed", String(state.gridOpen));
+  renderEditControls(deck, hasDeck);
   renderPublisherControls(deck, hasDeck);
 
   if (!hasDeck || !deck) {
@@ -344,15 +882,24 @@ function render(): void {
   } else {
     gridView.hidden = true;
     stageBox.hidden = false;
-    const renderKey = `${deck.id}:${deck.updatedAt}:${state.current}`;
+    const renderKey = computeRenderKey();
     if (state.lastRenderedKey !== renderKey) {
       slideCanvas.dataset.philosophy = phil;
+      slideCanvas.dataset.editing = state.editMode ? "1" : "0";
+      if (state.editMode) {
+        slideCanvas.dataset.static = "1";
+      } else {
+        delete slideCanvas.dataset.static;
+      }
       slideCanvas.innerHTML = renderSlideInnerHtml(
         slide,
         state.current,
         deck.slides.length,
         deck,
       );
+      if (state.editMode) {
+        bindInlineEditing();
+      }
       state.lastRenderedKey = renderKey;
     }
     applySteps();
@@ -360,23 +907,35 @@ function render(): void {
 
   const total = deck.slides.length;
   counterEl.textContent =
-    `${state.current + 1} / ${total}` + (maxStep > 0 ? ` (${state.step}/${maxStep})` : "");
+    `${state.current + 1} / ${total}` +
+    (!state.editMode && maxStep > 0 ? ` (${state.step}/${maxStep})` : "");
   progressFill.style.width = `${((state.current + 1) / total) * 100}%`;
-  btnPrev.disabled = state.current <= 0 && state.step <= 0;
-  btnNext.disabled = state.current >= total - 1 && state.step >= maxStep;
+  btnPrev.disabled = state.current <= 0 && (state.editMode || state.step <= 0);
+  btnNext.disabled = state.current >= total - 1 && (state.editMode || state.step >= maxStep);
 
   const hasNotes = Boolean(slide.notes && slide.notes.trim());
-  btnNotes.hidden = !hasNotes;
-  btnNotes.setAttribute("aria-pressed", String(state.notesOpen && hasNotes));
-  if (hasNotes && state.notesOpen) {
-    notesBar.textContent = slide.notes || "";
+  const canShowNotesBtn = !state.gridOpen && (hasNotes || state.editMode);
+  btnNotes.hidden = !canShowNotesBtn;
+  btnNotes.setAttribute("aria-pressed", String(state.notesOpen && canShowNotesBtn));
+
+  if (!state.gridOpen && state.editMode && state.notesOpen) {
     notesBar.hidden = false;
+    notesView.hidden = true;
+    notesEditor.hidden = false;
+    if (document.activeElement !== notesEditor) {
+      notesEditor.value = slide.notes || "";
+    }
+  } else if (!state.gridOpen && hasNotes && state.notesOpen) {
+    notesBar.hidden = false;
+    notesView.hidden = false;
+    notesEditor.hidden = true;
+    notesView.textContent = slide.notes || "";
   } else {
     notesBar.hidden = true;
   }
 
   if (!state.statusText) {
-    setStatus("← / → navigate · G grid", "muted");
+    setStatus(defaultIdleHint(), "muted");
   }
 
   requestAnimationFrame(fitStage);
@@ -396,12 +955,24 @@ function applyPayload(payload: ViewerPayload | undefined): void {
   }
   if ("deck" in payload) {
     const prevDeckId = state.deck?.id;
-    state.deck = payload.deck ?? null;
+    const nextDeck = payload.deck ?? null;
+    const switchingDecks = prevDeckId !== nextDeck?.id;
+
+    state.deck = nextDeck;
     state.lastRenderedKey = "";
+    if (switchingDecks) {
+      state.undoStack = [];
+      state.redoStack = [];
+      state.editMode = false;
+    }
+    if (state.attachedSlideKey) {
+      void clearAskAiContext(true);
+    }
+
     if (typeof payload.initialSlide === "number") {
       state.current = payload.initialSlide;
       state.step = 0;
-    } else if (prevDeckId !== state.deck?.id) {
+    } else if (switchingDecks) {
       state.current = 0;
       state.step = 0;
     }
@@ -417,9 +988,10 @@ function advance(delta: number, skipSteps = false): void {
   if (!state.deck) return;
   const slide = state.deck.slides[state.current];
   const curMax = slide ? getSlideMaxStep(slide) : 0;
+  const effectiveSkip = skipSteps || state.editMode;
 
   if (delta > 0) {
-    if (!skipSteps && state.step < curMax) {
+    if (!effectiveSkip && state.step < curMax) {
       state.step += 1;
       render();
       return;
@@ -430,7 +1002,7 @@ function advance(delta: number, skipSteps = false): void {
       render();
     }
   } else if (delta < 0) {
-    if (!skipSteps && state.step > 0) {
+    if (!effectiveSkip && state.step > 0) {
       state.step -= 1;
       render();
       return;
@@ -438,10 +1010,27 @@ function advance(delta: number, skipSteps = false): void {
     if (state.current > 0) {
       state.current -= 1;
       const prevSlide = state.deck.slides[state.current];
-      state.step = skipSteps ? 0 : getSlideMaxStep(prevSlide);
+      state.step = effectiveSkip ? 0 : getSlideMaxStep(prevSlide);
       render();
     }
   }
+}
+
+function toggleEditMode(force?: boolean): void {
+  if (!state.deck) return;
+  const next = typeof force === "boolean" ? force : !state.editMode;
+  if (next === state.editMode) return;
+  state.editMode = next;
+  state.exportMenuOpen = false;
+  if (next) {
+    state.gridOpen = false;
+    state.notesOpen = true;
+    setStatus("Edit mode · click text · Esc done", "muted");
+  } else {
+    setStatus(defaultIdleHint(), "muted");
+  }
+  state.renderRev += 1;
+  render();
 }
 
 async function handleDeckSwitch(deckId: string): Promise<void> {
@@ -453,7 +1042,7 @@ async function handleDeckSwitch(deckId: string): Promise<void> {
       arguments: { deckId },
     });
     applyPayload(res.structuredContent as unknown as ViewerPayload | undefined);
-    setStatus("← / → navigate · G grid", "muted");
+    setStatus(defaultIdleHint(), "muted");
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     setStatus(`Failed to load deck: ${msg}`, "err");
@@ -485,7 +1074,10 @@ async function handlePublishVia(publisherId: string, label: string): Promise<voi
             publication?: PublicationRecord;
           }
         | undefined;
-      if (sc?.deck) state.deck = sc.deck;
+      if (sc?.deck) {
+        state.deck = sc.deck;
+        state.lastRenderedKey = computeRenderKey();
+      }
       if (sc?.decks) state.decks = sc.decks;
       if (sc?.publishers) state.publishers = sc.publishers;
       const pub = sc?.publication;
@@ -534,14 +1126,41 @@ function applyHostContext(ctx: McpUiHostContext | undefined): void {
 // Event listeners
 btnPrev.addEventListener("click", (e) => advance(-1, e.shiftKey));
 btnNext.addEventListener("click", (e) => advance(1, e.shiftKey));
+btnUndo.addEventListener("click", () => performUndo());
+btnRedo.addEventListener("click", () => performRedo());
+btnEdit.addEventListener("click", () => toggleEditMode());
+btnAskAi.addEventListener("click", () => {
+  void handleAskAiToggle();
+});
 btnGrid.addEventListener("click", () => {
   state.gridOpen = !state.gridOpen;
   state.exportMenuOpen = false;
+  if (state.gridOpen) {
+    setStatus("Drag to reorder · ←/→/⧉/×", "muted");
+  } else {
+    setStatus(defaultIdleHint(), "muted");
+  }
   render();
 });
 btnNotes.addEventListener("click", () => {
   state.notesOpen = !state.notesOpen;
   render();
+});
+notesEditor.addEventListener("blur", () => {
+  if (!state.deck || !state.editMode) return;
+  const slide = state.deck.slides[state.current];
+  if (!slide) return;
+  const prev = (slide.notes || "").trim();
+  const next = notesEditor.value.trim();
+  if (next !== prev) {
+    commitSlideFieldEdit("notes", next);
+  }
+});
+notesEditor.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    e.preventDefault();
+    notesEditor.blur();
+  }
 });
 btnExportToggle.addEventListener("click", (e) => {
   e.stopPropagation();
@@ -583,10 +1202,30 @@ window.addEventListener("keydown", (e) => {
   const target = e.target as HTMLElement | null;
   if (
     target &&
-    (target.tagName === "SELECT" || target.tagName === "INPUT" || target.tagName === "TEXTAREA")
+    (target.tagName === "SELECT" ||
+      target.tagName === "INPUT" ||
+      target.tagName === "TEXTAREA" ||
+      target.isContentEditable)
   ) {
     return;
   }
+
+  const mod = e.metaKey || e.ctrlKey;
+  if (mod && e.key.toLowerCase() === "z" && !e.shiftKey) {
+    if (state.undoStack.length > 0) {
+      e.preventDefault();
+      performUndo();
+    }
+    return;
+  }
+  if (mod && (e.key.toLowerCase() === "y" || (e.key.toLowerCase() === "z" && e.shiftKey))) {
+    if (state.redoStack.length > 0) {
+      e.preventDefault();
+      performRedo();
+    }
+    return;
+  }
+
   if (e.key === "ArrowRight" || e.key === " " || e.key === "PageDown") {
     e.preventDefault();
     if (state.gridOpen) state.gridOpen = false;
@@ -603,6 +1242,11 @@ window.addEventListener("keydown", (e) => {
     state.current = Math.max(0, state.deck.slides.length - 1);
     state.step = 0;
     render();
+  } else if (e.key === "e" || e.key === "E") {
+    if (state.deck) {
+      e.preventDefault();
+      toggleEditMode();
+    }
   } else if (e.key === "g" || e.key === "G") {
     if (state.deck) {
       state.gridOpen = !state.gridOpen;
@@ -615,6 +1259,8 @@ window.addEventListener("keydown", (e) => {
     } else if (state.gridOpen) {
       state.gridOpen = false;
       render();
+    } else if (state.editMode) {
+      toggleEditMode(false);
     }
   } else if (e.key === "n" || e.key === "N") {
     state.notesOpen = !state.notesOpen;
@@ -659,6 +1305,7 @@ async function boot(): Promise<void> {
   try {
     await app.connect();
     applyHostContext(app.getHostContext());
+    render();
   } catch (err) {
     state.loading = false;
     const msg = err instanceof Error ? err.message : String(err);

@@ -26,11 +26,14 @@ A slide theme is not a runtime CSS color swap — it is a complete **communicati
 
 ---
 
-## Highlights (v0.4)
+## Highlights (v0.5)
 
+- **Interactive Direct Editing & Undo/Redo**: Toggle **`Edit`** (`E`) in the Antigravity viewer for inline `contenteditable` text editing across all 17 layouts (raw Markdown on focus, formatted HTML on blur, eager persistence) plus an editable Speaker Notes drawer, Grid drag-and-drop slide reordering / duplicate / delete, and in-session Undo/Redo (`⌘Z` / `⌘⇧Z`). Locked philosophy stays intact — no freeform layout breaking.
+- **Ask AI + Surgical `patch_slide`**: Click **`Ask AI`** in the viewer to attach the exact JSON, `deckId`, and locked `philosophy` of the current slide to your next chat message (via MCP App `updateModelContext`). Antigravity then calls `patch_slide` (`update` / `insert` / `delete` / `duplicate` / `move`) to revise that slide without regenerating the entire deck.
+- **Round-Trip `import_deck`**: Reverse-import any exported standalone `.html` / `.json` deck or hosted `https://...` slide URL (automatically following `<iframe id="sandbox-frame">` wrappers), preserving its locked philosophy and auto-linking matching remote slugs for in-place `Sync`.
 - **3-Layer Philosophy-Native Motion**: Philosophy-locked slide transitions + in-slide progressive `step` builds (`tiles`, `columns`, `metrics`, `milestones`, `stepBullets`, SVG `data-step`) + restrained ambient `sl-flow` SVG path pulse (`systems-keynote` / `karpathy-whiteboard`). Honors `prefers-reduced-motion`; all static exports render the final complete state.
 - **Declarative Data Charts**: Built-in zero-dependency SVG chart engine (`bar`, `stacked-bar`, `horizontal-bar`, `line`, `pareto`) with callout annotations & dashed speedup arrows, automatically styled in the locked philosophy's palette.
-- **Static Quality Linter + Visual QA Loop**: Zero-latency density, overflow, SVG `viewBox`, and philosophy anti-pattern soft warnings on `create_deck`, paired with a multimodal Visual QA workflow in `SKILL.md` (render `overview-grid.png` via `export-images` → inspect visually → patch in-place before publishing).
+- **Static Quality Linter + Visual QA Loop**: Zero-latency density, overflow, SVG `viewBox`, and philosophy anti-pattern soft warnings on `create_deck` / `patch_slide`, paired with a multimodal Visual QA workflow in `SKILL.md` (render `overview-grid.png` via `export-images` with `recordPublication: false` → inspect visually → patch in-place with `patch_slide` before publishing).
 - **Standalone Presenter View (`P`)**: Exported HTML supports dual-window synced Presenter Console (Current Slide, Next Slide, Speaker Notes, Elapsed Timer) with automatic in-window Presenter HUD fallback under strict opaque iframe sandboxes.
 - **Pluggable Exporters & Publishers (`src/publishers/`)**:
   - `local-html` — Self-contained HTML presentation (zero external runtime JS, `?embed=1`, Presenter View).
@@ -57,7 +60,9 @@ Antigravity discovers `~/.gemini/config/plugins/aa-slides/` automatically — no
 
 ### Keyboard Shortcuts
 - `←` / `→` / `Space`: Step through in-slide reveals and slides (`Shift + ←/→` jumps whole slides)
-- `G`: Thumbnail grid overview
+- `E`: Toggle inline Edit mode (click any text slot or Speaker Notes; `Esc` exits)
+- `⌘Z` / `Ctrl+Z` & `⌘⇧Z` / `Ctrl+Y`: Undo / Redo inline edits and Grid mutations
+- `G`: Thumbnail grid overview (drag cards to reorder, or use `←` `→` `⧉` `×`)
 - `N`: Toggle speaker notes
 - `P`: Presenter View (in standalone HTML)
 - `F`: Fullscreen (in standalone HTML)
@@ -72,15 +77,17 @@ aa-slides/
 ├── mcp_config.json             # Launches MCP App server with ${PLUGIN_ROOT} & ${PLUGIN_DATA}
 ├── bin/aa-slides-server        # Portable Node launcher
 ├── assets/logo.svg             # Plugin icon
-├── skills/aa-slides/SKILL.md   # Authoring contracts for all 5 philosophies + charts/motion
+├── skills/aa-slides/SKILL.md   # Authoring contracts, patch_slide/import_deck & Visual QA loop
 ├── scripts/build.mjs           # Bundles dist/server.mjs and single-file dist/viewer.html
 └── src/
     ├── schema.ts               # DeckRecord, 5 locked philosophies, steps, ChartSpec
+    ├── fields.ts               # Dot-path field getter/setter for inline viewer editing
+    ├── importer.ts             # Round-trip deck importer (local HTML/JSON + remote sandbox URLs)
     ├── charts.ts               # Declarative philosophy-styled SVG chart engine
     ├── linter.ts               # Static overflow & philosophy compliance soft linter
-    ├── renderer.ts             # 960x540 renderer, 3-layer motion, print/overview HTML, Presenter View
-    ├── server.ts               # MCP server (create_deck, open_slides, publish_deck, list_decks)
-    ├── app.ts                  # MCP App viewer client with step playback & Export dropdown
+    ├── renderer.ts             # 960x540 renderer, data-field markers, 3-layer motion, Presenter View
+    ├── server.ts               # MCP server (create_deck, patch_slide, import_deck, open_slides, publish_deck, list_decks + app_* tools)
+    ├── app.ts                  # MCP App viewer with inline Edit mode, Grid reorder, Undo/Redo & Ask AI
     └── publishers/
         ├── types.ts            # SlidePublisher interface
         ├── registry.ts         # Adapter discovery & fallback resolver

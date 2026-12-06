@@ -11,6 +11,7 @@ import {
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
+import { importDeckFromSource } from "./importer.js";
 import { lintDeck } from "./linter.js";
 import { createAgentArtifactsPublisher } from "./publishers/agent-artifacts.js";
 import { createImagesPublisher } from "./publishers/images.js";
@@ -37,6 +38,7 @@ import {
 
 const APP_URI = "ui://aa-slides/viewer.html";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const SlidePatchSchema = SlideInputSchema.partial();
 
 function parseDataDir(): string {
   for (const arg of process.argv.slice(2)) {
@@ -58,7 +60,6 @@ function parseDataDir(): string {
 const DATA_DIR = parseDataDir();
 const DECKS_DIR = path.join(DATA_DIR, "decks");
 
-// Pluggable publisher & exporter adapters — core server stays completely host-agnostic
 const publisherRegistry = new PublisherRegistry([
   createAgentArtifactsPublisher(),
   createLocalHtmlPublisher(),
@@ -80,7 +81,11 @@ function deckFilePath(deckId: string): string {
 function hydrateDeck(raw: unknown): DeckRecord | null {
   if (!raw || typeof raw !== "object") return null;
   const obj = raw as Record<string, unknown>;
-  if (typeof obj.id !== "string" || !Array.isArray(obj.slides)) return null;
+  if (!Array.isArray(obj.slides) || obj.slides.length === 0) return null;
+
+  const title = typeof obj.title === "string" && obj.title.trim() ? obj.title.trim() : "Untitled Deck";
+  const rawId = typeof obj.id === "string" ? obj.id.replace(/[^a-zA-Z0-9_-]/g, "") : "";
+  const id = rawId || `${slugify(title, "deck")}-${crypto.randomBytes(2).toString("hex")}`;
 
   const philosophy = normalizePhilosophy(
     typeof obj.philosophy === "string"
@@ -122,14 +127,24 @@ function hydrateDeck(raw: unknown): DeckRecord | null {
     }
   }
 
+  const slides: Slide[] = (obj.slides as Record<string, unknown>[]).map((s, idx) => ({
+    ...(s as unknown as Slide),
+    id:
+      typeof s?.id === "string" && s.id.trim()
+        ? s.id.trim()
+        : `s-${idx + 1}`,
+    layout: (typeof s?.layout === "string" ? s.layout : "modular-grid") as Slide["layout"],
+    title: typeof s?.title === "string" ? s.title : `Slide ${idx + 1}`,
+  }));
+
   return {
-    id: obj.id,
-    title: typeof obj.title === "string" ? obj.title : "Untitled Deck",
+    id,
+    title,
     subtitle: typeof obj.subtitle === "string" ? obj.subtitle : undefined,
     author: typeof obj.author === "string" ? obj.author : undefined,
     philosophy,
     tags: Array.isArray(obj.tags) ? obj.tags.map(String) : [],
-    slides: obj.slides as Slide[],
+    slides,
     createdAt: typeof obj.createdAt === "string" ? obj.createdAt : new Date().toISOString(),
     updatedAt: typeof obj.updatedAt === "string" ? obj.updatedAt : new Date().toISOString(),
     publications,
@@ -174,6 +189,29 @@ async function listAllDecks(): Promise<DeckRecord[]> {
 async function listDeckSummaries(): Promise<DeckSummary[]> {
   const all = await listAllDecks();
   return all.map(toDeckSummary);
+}
+
+async function resolveDeck(deckId?: string): Promise<DeckRecord | null> {
+  if (deckId) return readDeck(deckId);
+  const all = await listAllDecks();
+  return all[0] ?? null;
+}
+
+function resolveSlideIndex(deck: DeckRecord, slideIndex?: number, slideId?: string): number {
+  if (typeof slideIndex === "number" && Number.isInteger(slideIndex)) {
+    return slideIndex;
+  }
+  if (slideId) {
+    return deck.slides.findIndex((s) => s.id === slideId);
+  }
+  return -1;
+}
+
+function generateSlideId(deck: DeckRecord): string {
+  const used = new Set(deck.slides.map((s) => s.id));
+  let n = deck.slides.length + 1;
+  while (used.has(`s-${n}`)) n += 1;
+  return `s-${n}`;
 }
 
 async function loadViewerHtml(): Promise<string> {
@@ -222,7 +260,7 @@ function makeViewerResponse(
 
 const server = new McpServer({
   name: "aa-slides",
-  version: "0.4.0",
+  version: "0.5.0",
 });
 
 // 1. Register the self-contained MCP App HTML resource
@@ -232,7 +270,7 @@ registerAppResource(
   APP_URI,
   {
     description:
-      "Interactive 16:9 slide deck viewer with locked presentation philosophies, step animations, declarative charts, and pluggable export/publish adapters.",
+      "Interactive 16:9 slide deck viewer with locked philosophies, inline editing, Ask AI slide context attachment, step animations, declarative charts, and pluggable exporters.",
     _meta: {
       ui: {
         prefersBorder: false,
@@ -255,14 +293,14 @@ registerAppResource(
   }),
 );
 
-// 2. create_deck — creates/updates a slide deck under a locked philosophy with soft lint hints
+// 2. create_deck — create or replace a full slide deck under a locked philosophy
 registerAppTool(
   server,
   "create_deck",
   {
     title: "Create Slide Deck",
     description:
-      "Generate and save a 16:9 slide deck under ONE immutable presentation philosophy (claude-editorial, systems-keynote, apple-keynote, swiss-pyramid, karpathy-whiteboard). Supports progressive in-slide steps, declarative SVG charts, inline SVG schematics, and soft density/philosophy lint hints. Once created, philosophy is permanently locked.",
+      "Generate and save a 16:9 slide deck under ONE immutable presentation philosophy (claude-editorial, systems-keynote, apple-keynote, swiss-pyramid, karpathy-whiteboard). For targeted edits to 1–2 slides of an existing deck, prefer `patch_slide` instead of rewriting the whole deck.",
     inputSchema: {
       title: z.string().min(1).describe("Presentation title"),
       subtitle: z.string().optional().describe("Optional deck subtitle"),
@@ -393,7 +431,274 @@ registerAppTool(
   },
 );
 
-// 3. open_slides — side pane (aux_pane) + left sidebar (global) entrypoint; all args optional
+// 3. patch_slide — surgical single-slide edit, insert, delete, duplicate, or move (preserves locked philosophy)
+registerAppTool(
+  server,
+  "patch_slide",
+  {
+    title: "Patch Single Slide",
+    description:
+      "Surgically update, insert, delete, duplicate, or move a single slide inside an existing deck without regenerating the whole presentation. Preserves the deck's locked philosophy and jumps the viewer directly to the modified slide.",
+    inputSchema: {
+      deckId: z.string().optional().describe("Deck ID (defaults to most recent deck)"),
+      action: z
+        .enum(["update", "insert", "delete", "duplicate", "move"])
+        .default("update")
+        .describe("Mutation type: update (merge/replace slide fields) | insert | delete | duplicate | move"),
+      slideIndex: z
+        .number()
+        .int()
+        .min(0)
+        .optional()
+        .describe("0-based target slide index (for insert, omit to append at end)"),
+      slideId: z
+        .string()
+        .optional()
+        .describe("Optional stable slide ID (alternative to slideIndex)"),
+      toIndex: z
+        .number()
+        .int()
+        .min(0)
+        .optional()
+        .describe("0-based destination index (required for action='move')"),
+      slide: SlidePatchSchema.optional().describe(
+        "Partial or full slide payload. For 'update', provided fields are merged into the existing slide; for 'insert', must include at least 'title'.",
+      ),
+      clearFields: z
+        .array(z.string())
+        .optional()
+        .describe("Optional top-level slide field names to remove during 'update' (e.g. ['svg', 'bullets'] when switching to 'chart')"),
+      deckTitle: z.string().optional().describe("Optional new presentation title"),
+    },
+    _meta: {
+      ui: {
+        resourceUri: APP_URI,
+      },
+    },
+  },
+  async (args) => {
+    const deck = await resolveDeck(args.deckId);
+    if (!deck) {
+      return {
+        isError: true,
+        content: [
+          {
+            type: "text",
+            text: args.deckId ? `Deck "${args.deckId}" not found.` : "No slide decks found.",
+          },
+        ],
+      };
+    }
+
+    const action = args.action || "update";
+    let focusIndex = 0;
+    let verb = "Patched slide";
+
+    if (args.deckTitle?.trim()) {
+      deck.title = args.deckTitle.trim();
+    }
+
+    if (action === "insert") {
+      if (!args.slide || !args.slide.title) {
+        return {
+          isError: true,
+          content: [{ type: "text", text: "action='insert' requires `slide` with at least `title`." }],
+        };
+      }
+      const insertAt =
+        typeof args.slideIndex === "number"
+          ? Math.max(0, Math.min(deck.slides.length, args.slideIndex))
+          : deck.slides.length;
+      const newSlide: Slide = {
+        ...args.slide,
+        title: args.slide.title,
+        id: args.slide.id?.trim() || generateSlideId(deck),
+        layout: args.slide.layout || "modular-grid",
+      };
+      deck.slides.splice(insertAt, 0, newSlide);
+      focusIndex = insertAt;
+      verb = `Inserted slide #${insertAt + 1} ("${newSlide.title}")`;
+    } else {
+      const idx = resolveSlideIndex(deck, args.slideIndex, args.slideId);
+      if (idx < 0 || idx >= deck.slides.length) {
+        return {
+          isError: true,
+          content: [
+            {
+              type: "text",
+              text: `Slide not found (slideIndex=${args.slideIndex}, slideId=${args.slideId}). Deck "${deck.id}" has ${deck.slides.length} slides (0..${deck.slides.length - 1}).`,
+            },
+          ],
+        };
+      }
+
+      if (action === "update") {
+        if (!args.slide && !args.clearFields?.length && !args.deckTitle) {
+          return {
+            isError: true,
+            content: [{ type: "text", text: "action='update' requires `slide`, `clearFields`, or `deckTitle`." }],
+          };
+        }
+        const merged: Record<string, unknown> = {
+          ...deck.slides[idx],
+          ...(args.slide || {}),
+          id: args.slide?.id?.trim() || deck.slides[idx].id,
+          layout: args.slide?.layout || deck.slides[idx].layout,
+          title: args.slide?.title ?? deck.slides[idx].title,
+        };
+        for (const key of args.clearFields || []) {
+          if (key !== "id" && key !== "layout" && key !== "title") {
+            delete merged[key];
+          }
+        }
+        deck.slides[idx] = merged as unknown as Slide;
+        focusIndex = idx;
+        verb = `Updated slide #${idx + 1} ("${deck.slides[idx].title}")`;
+      } else if (action === "duplicate") {
+        const copy: Slide = {
+          ...(JSON.parse(JSON.stringify(deck.slides[idx])) as Slide),
+          id: generateSlideId(deck),
+        };
+        deck.slides.splice(idx + 1, 0, copy);
+        focusIndex = idx + 1;
+        verb = `Duplicated slide #${idx + 1} to #${idx + 2}`;
+      } else if (action === "delete") {
+        if (deck.slides.length <= 1) {
+          return {
+            isError: true,
+            content: [{ type: "text", text: "Cannot delete the last remaining slide in a deck." }],
+          };
+        }
+        const removed = deck.slides.splice(idx, 1)[0];
+        focusIndex = Math.max(0, Math.min(deck.slides.length - 1, idx));
+        verb = `Deleted slide #${idx + 1} ("${removed.title}")`;
+      } else if (action === "move") {
+        if (typeof args.toIndex !== "number") {
+          return {
+            isError: true,
+            content: [{ type: "text", text: "action='move' requires `toIndex`." }],
+          };
+        }
+        const targetIdx = Math.max(0, Math.min(deck.slides.length - 1, args.toIndex));
+        const [moved] = deck.slides.splice(idx, 1);
+        deck.slides.splice(targetIdx, 0, moved);
+        focusIndex = targetIdx;
+        verb = `Moved slide "${moved.title}" from #${idx + 1} to #${targetIdx + 1}`;
+      }
+    }
+
+    deck.updatedAt = new Date().toISOString();
+    await saveDeck(deck);
+
+    const warnings = lintDeck(deck);
+    const [decks, publishers] = await Promise.all([
+      listDeckSummaries(),
+      publisherRegistry.probeAll(),
+    ]);
+
+    return makeViewerResponse(buildTextSummary(deck, verb, warnings), {
+      deck,
+      decks,
+      publishers,
+      warnings,
+      initialSlide: focusIndex,
+    });
+  },
+);
+
+// 4. import_deck — reverse-import a slide deck from local HTML/JSON or a remote URL
+registerAppTool(
+  server,
+  "import_deck",
+  {
+    title: "Import Slide Deck",
+    description:
+      "Import an existing slide deck from a local standalone HTML/JSON file or a remote URL (including hosted sandbox wrapper pages) by reading its embedded `slides-deck-data` JSON. Preserves its locked philosophy and opens it for further editing or in-place sync.",
+    inputSchema: {
+      source: z
+        .string()
+        .min(1)
+        .describe("Local .html/.json file path or remote https://... URL of a published slide deck"),
+      deckId: z
+        .string()
+        .optional()
+        .describe("Optional local deckId override (defaults to embedded deck ID)"),
+      linkRemote: z
+        .boolean()
+        .optional()
+        .describe("When importing from a URL matching an available remote publisher host, link its slug for in-place Sync (default: true)"),
+    },
+    _meta: {
+      ui: {
+        resourceUri: APP_URI,
+      },
+    },
+  },
+  async (args) => {
+    try {
+      const imported = await importDeckFromSource(args.source);
+      const raw = { ...imported.rawDeck };
+      if (args.deckId?.trim()) {
+        raw.id = args.deckId.trim();
+      }
+      const deck = hydrateDeck(raw);
+      if (!deck) {
+        return {
+          isError: true,
+          content: [{ type: "text", text: `Imported data from "${args.source}" did not contain a valid slides array.` }],
+        };
+      }
+
+      const publishers = await publisherRegistry.probeAll();
+
+      // If imported from a remote URL whose host matches an available remote publisher, link slug for in-place Sync
+      if (args.linkRemote !== false && imported.sourceUrl && imported.linkedSlug && imported.linkedHost) {
+        const matchingRemote = publishers.find(
+          (p) =>
+            p.kind === "remote" &&
+            p.available &&
+            p.shortLabel.toLowerCase() === imported.linkedHost?.toLowerCase(),
+        );
+        if (matchingRemote && !deck.publications[matchingRemote.id]) {
+          deck.publications[matchingRemote.id] = {
+            provider: matchingRemote.id,
+            label: matchingRemote.shortLabel,
+            id: imported.linkedSlug,
+            slug: imported.linkedSlug,
+            url: imported.sourceUrl,
+            visibility: "unlisted",
+            publishedAt: deck.updatedAt,
+          };
+        }
+      }
+
+      deck.updatedAt = new Date().toISOString();
+      await saveDeck(deck);
+
+      const decks = await listDeckSummaries();
+      const warnings = lintDeck(deck);
+
+      return makeViewerResponse(
+        buildTextSummary(deck, `Imported slide deck from ${args.source}`, warnings),
+        {
+          deck,
+          decks,
+          publishers,
+          warnings,
+          initialSlide: 0,
+        },
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return {
+        isError: true,
+        content: [{ type: "text", text: `Import failed: ${msg}` }],
+      };
+    }
+  },
+);
+
+// 5. open_slides — side pane (aux_pane) + left sidebar (global) entrypoint; all args optional
 registerAppTool(
   server,
   "open_slides",
@@ -465,7 +770,7 @@ registerAppTool(
   },
 );
 
-// 4. publish_deck — publish or export a deck via any registered publisher/exporter adapter
+// 6. publish_deck — publish or export a deck via any registered publisher/exporter adapter
 registerAppTool(
   server,
   "publish_deck",
@@ -497,6 +802,10 @@ registerAppTool(
         .string()
         .optional()
         .describe("Optional file or directory path for local exporters (defaults to ~/Downloads/aa-slides/<deck-id>/)"),
+      recordPublication: z
+        .boolean()
+        .optional()
+        .describe("Record this export path in deck metadata (default: true; pass false for temporary Visual QA renders)"),
     },
     _meta: {
       ui: {
@@ -505,8 +814,7 @@ registerAppTool(
     },
   },
   async (args) => {
-    const all = await listAllDecks();
-    const deck = args.deckId ? await readDeck(args.deckId) : all[0] ?? null;
+    const deck = await resolveDeck(args.deckId);
     if (!deck) {
       return {
         isError: true,
@@ -531,9 +839,11 @@ registerAppTool(
         outputPath: args.outputPath,
       });
 
-      deck.publications[adapter.id] = record;
-      deck.updatedAt = new Date().toISOString();
-      await saveDeck(deck);
+      if (args.recordPublication !== false) {
+        deck.publications[adapter.id] = record;
+        deck.updatedAt = new Date().toISOString();
+        await saveDeck(deck);
+      }
 
       const [decks, publishers] = await Promise.all([
         listDeckSummaries(),
@@ -571,7 +881,7 @@ registerAppTool(
   },
 );
 
-// 5. list_decks — inspect saved local slide decks & available adapters
+// 7. list_decks — inspect saved local slide decks & available adapters
 registerAppTool(
   server,
   "list_decks",
@@ -616,7 +926,7 @@ registerAppTool(
   },
 );
 
-// 6. App-only tool: load a specific deck when switching via the UI dropdown
+// 8. App-only tool: load a specific deck when switching via the UI dropdown
 registerAppTool(
   server,
   "app_get_deck",
@@ -649,6 +959,145 @@ registerAppTool(
       decks,
       publishers,
       initialSlide: 0,
+    });
+  },
+);
+
+// 9. App-only tool: eagerly persist inline edits to a single slide
+registerAppTool(
+  server,
+  "app_patch_slide",
+  {
+    title: "Patch Slide (App)",
+    description: "App-only: eagerly persist inline edits to a single slide.",
+    inputSchema: {
+      deckId: z.string().min(1),
+      slideIndex: z.number().int().min(0),
+      slide: SlideInputSchema,
+      deckTitle: z.string().optional(),
+    },
+    _meta: {
+      ui: {
+        visibility: ["app"],
+      },
+    },
+  },
+  async ({ deckId, slideIndex, slide, deckTitle }) => {
+    const deck = await readDeck(deckId);
+    if (!deck) {
+      return { isError: true, content: [{ type: "text", text: `Deck "${deckId}" not found.` }] };
+    }
+    if (slideIndex < 0 || slideIndex >= deck.slides.length) {
+      return { isError: true, content: [{ type: "text", text: `Slide index ${slideIndex} out of bounds.` }] };
+    }
+    deck.slides[slideIndex] = {
+      ...slide,
+      id: slide.id?.trim() || deck.slides[slideIndex].id,
+      layout: slide.layout || deck.slides[slideIndex].layout,
+    };
+    if (deckTitle?.trim()) {
+      deck.title = deckTitle.trim();
+    }
+    deck.updatedAt = new Date().toISOString();
+    await saveDeck(deck);
+
+    const [decks, publishers] = await Promise.all([
+      listDeckSummaries(),
+      publisherRegistry.probeAll(),
+    ]);
+    return makeViewerResponse(`Saved slide #${slideIndex + 1}`, {
+      deck,
+      decks,
+      publishers,
+      initialSlide: slideIndex,
+    });
+  },
+);
+
+// 10. App-only tool: persist slide reorder, duplicate, delete, or undo/redo snapshot restore
+registerAppTool(
+  server,
+  "app_mutate_slides",
+  {
+    title: "Mutate Slides (App)",
+    description: "App-only: reorder, duplicate, delete, or restore slides snapshot for undo/redo.",
+    inputSchema: {
+      deckId: z.string().min(1),
+      action: z.enum(["reorder", "duplicate", "delete", "replace_all"]),
+      fromIndex: z.number().int().min(0).optional(),
+      toIndex: z.number().int().min(0).optional(),
+      slideIndex: z.number().int().min(0).optional(),
+      slides: z.array(SlideInputSchema).min(1).optional(),
+      focusIndex: z.number().int().min(0).optional(),
+    },
+    _meta: {
+      ui: {
+        visibility: ["app"],
+      },
+    },
+  },
+  async (args) => {
+    const deck = await readDeck(args.deckId);
+    if (!deck) {
+      return { isError: true, content: [{ type: "text", text: `Deck "${args.deckId}" not found.` }] };
+    }
+
+    let focus = args.focusIndex ?? 0;
+
+    if (args.action === "reorder") {
+      const from = args.fromIndex ?? -1;
+      const to = args.toIndex ?? -1;
+      if (from < 0 || from >= deck.slides.length || to < 0 || to >= deck.slides.length) {
+        return { isError: true, content: [{ type: "text", text: "Invalid reorder indices." }] };
+      }
+      const [moved] = deck.slides.splice(from, 1);
+      deck.slides.splice(to, 0, moved);
+      focus = to;
+    } else if (args.action === "duplicate") {
+      const idx = args.slideIndex ?? -1;
+      if (idx < 0 || idx >= deck.slides.length) {
+        return { isError: true, content: [{ type: "text", text: "Invalid duplicate slideIndex." }] };
+      }
+      const copy: Slide = {
+        ...(JSON.parse(JSON.stringify(deck.slides[idx])) as Slide),
+        id: generateSlideId(deck),
+      };
+      deck.slides.splice(idx + 1, 0, copy);
+      focus = idx + 1;
+    } else if (args.action === "delete") {
+      const idx = args.slideIndex ?? -1;
+      if (idx < 0 || idx >= deck.slides.length) {
+        return { isError: true, content: [{ type: "text", text: "Invalid delete slideIndex." }] };
+      }
+      if (deck.slides.length <= 1) {
+        return { isError: true, content: [{ type: "text", text: "Cannot delete the last remaining slide." }] };
+      }
+      deck.slides.splice(idx, 1);
+      focus = Math.max(0, Math.min(deck.slides.length - 1, idx));
+    } else if (args.action === "replace_all") {
+      if (!args.slides?.length) {
+        return { isError: true, content: [{ type: "text", text: "replace_all requires slides array." }] };
+      }
+      deck.slides = args.slides.map((s, idx) => ({
+        ...s,
+        id: s.id?.trim() || `s-${idx + 1}`,
+        layout: s.layout || "modular-grid",
+      }));
+      focus = Math.max(0, Math.min(deck.slides.length - 1, args.focusIndex ?? 0));
+    }
+
+    deck.updatedAt = new Date().toISOString();
+    await saveDeck(deck);
+
+    const [decks, publishers] = await Promise.all([
+      listDeckSummaries(),
+      publisherRegistry.probeAll(),
+    ]);
+    return makeViewerResponse(`Updated slide list (${args.action})`, {
+      deck,
+      decks,
+      publishers,
+      initialSlide: focus,
     });
   },
 );
