@@ -41,7 +41,7 @@ A slide theme is not a runtime CSS color swap — it is a complete **communicati
   - `export-pdf` — Exact `960×540` 16:9 vector PDF via locally installed Chrome/Chromium.
   - `export-images` — 2× Retina (`1920×1080`) PNG per slide + composite `overview-grid.png`.
   - `export-pptx` — Hybrid native editable PowerPoint `.pptx` (`pptxgenjs` native text/tables/KPIs/notes + 2× PNG embeds for SVG schematics & charts).
-  - `agent-artifacts` — Optional auto-detected adapter for the [`aa`](https://github.com/Fallenhh/agent-artifacts) CLI (activates only when `aa` + credentials exist; dynamically reads your host domain).
+  - `agent-artifacts` — Optional auto-detected adapter for the [`aa`](https://github.com/Fallenhh/agent-artifacts) CLI (activates only when `aa` + credentials exist; dynamically reads your host domain). Inside the **`Share ▾`** menu, customize a clean readable `/slug` and choose **`Upload`** (`unlisted`, hidden from gallery) or **`Publish`** (`published`, listed in gallery).
   - UI-triggered local exports save cleanly to `~/Downloads/aa-slides/<deck-id>/` via the toolbar **`Share ▾`** menu.
 
 ---

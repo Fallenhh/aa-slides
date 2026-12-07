@@ -23,6 +23,8 @@ import {
   type ViewerPayload,
   getPrimaryRemotePublication,
   normalizePhilosophy,
+  sanitizeUserSlug,
+  suggestReadableSlug,
 } from "./schema.js";
 
 const MAX_UNDO = 30;
@@ -57,6 +59,9 @@ interface AppState {
   loading: boolean;
   loadingTitle: string;
   busyPublisherId: string | null;
+  busyVisibility: "unlisted" | "published" | null;
+  slugDraft: string;
+  slugEditedByUser: boolean;
   saving: boolean;
   undoStack: Slide[][];
   redoStack: Slide[][];
@@ -82,6 +87,9 @@ const state: AppState = {
   loading: true,
   loadingTitle: "",
   busyPublisherId: null,
+  busyVisibility: null,
+  slugDraft: "",
+  slugEditedByUser: false,
   saving: false,
   undoStack: [],
   redoStack: [],
@@ -92,7 +100,7 @@ const state: AppState = {
   hostContext: undefined,
 };
 
-const app = new App({ name: "aa-slides", version: "0.5.1" }, {});
+const app = new App({ name: "aa-slides", version: "0.5.4" }, {});
 
 // DOM elements
 const shellEl = document.getElementById("app-shell") as HTMLElement;
@@ -795,10 +803,17 @@ function renderShareControls(deck: DeckRecord | null, hasDeck: boolean): void {
   shareDropdown.hidden = false;
   btnShareToggle.disabled = !hasDeck || isBusy;
   btnShareToggle.setAttribute("aria-expanded", String(state.shareMenuOpen));
+
+  const isPublishedLive = primaryRemote?.visibility === "published";
   shareLiveDot.hidden = !Boolean(primaryRemote?.url) || isBusy;
+  shareLiveDot.classList.toggle("live-dot--unlisted", Boolean(primaryRemote?.url) && !isPublishedLive);
 
   if (busyPub) {
-    btnShareLabel.textContent = busyPub.kind === "remote" ? "Publishing…" : "Exporting…";
+    if (busyPub.kind === "remote") {
+      btnShareLabel.textContent = state.busyVisibility === "unlisted" ? "Uploading…" : "Publishing…";
+    } else {
+      btnShareLabel.textContent = "Exporting…";
+    }
   } else {
     btnShareLabel.textContent = remotePub ? "Share" : "Export";
   }
@@ -808,28 +823,60 @@ function renderShareControls(deck: DeckRecord | null, hasDeck: boolean): void {
 
   const sections: string[] = [];
 
-  if (remotePub) {
-    const existingRemote = deck?.publications?.[remotePub.id];
-    const pubActionLabel = existingRemote?.url
-      ? `Sync to ${remotePub.shortLabel}`
-      : `Publish to ${remotePub.shortLabel}`;
-    const pubSub = existingRemote?.url
-      ? "Update live link in place"
-      : "Upload hosted slide link";
+  if (remotePub && deck) {
+    const existingRemote = deck.publications?.[remotePub.id];
+    const defaultSlug = existingRemote?.slug || suggestReadableSlug(deck.title, 42, "slides");
+    if (!state.slugEditedByUser) {
+      state.slugDraft = defaultSlug;
+    }
+    const cleanDraft = sanitizeUserSlug(state.slugDraft);
+    const sameSlug = Boolean(existingRemote?.slug && cleanDraft === existingRemote.slug);
+
+    const uploadTitle =
+      sameSlug && existingRemote?.visibility === "published"
+        ? "Unlist"
+        : sameSlug
+          ? "Update"
+          : "Upload";
+    const uploadSub =
+      sameSlug && existingRemote?.visibility === "published"
+        ? "Hide from gallery"
+        : "Unlisted link";
+
+    const publishTitle = sameSlug && existingRemote?.visibility === "published" ? "Update" : "Publish";
+    const publishSub =
+      sameSlug && existingRemote?.visibility === "published"
+        ? "Sync in gallery"
+        : "Show in gallery";
 
     let remoteItems = `
-      <div class="menu-section">Publish</div>
-      <button type="button" class="menu-item menu-item--primary" data-pub-id="${escapeHtml(remotePub.id)}" data-pub-label="${escapeHtml(remotePub.shortLabel)}">
-        <span class="menu-item-title">${escapeHtml(pubActionLabel)}</span>
-        <span class="menu-item-sub">${escapeHtml(pubSub)}</span>
-      </button>
+      <div class="menu-section">${escapeHtml(remotePub.shortLabel)}</div>
+      <div class="menu-slug-row" title="Custom readable URL slug">
+        <span class="menu-slug-prefix">/</span>
+        <input type="text" class="menu-slug-input" id="share-slug-input" value="${escapeHtml(state.slugDraft)}" placeholder="readable-slug" spellcheck="false" autocomplete="off" />
+      </div>
+      <div class="menu-action-pair">
+        <button type="button" class="menu-card-btn" data-remote-vis="unlisted" data-pub-id="${escapeHtml(remotePub.id)}" data-pub-label="${escapeHtml(remotePub.shortLabel)}" title="Upload as unlisted link (hidden from gallery)">
+          <span class="menu-card-title" id="btn-upload-title">${escapeHtml(uploadTitle)}</span>
+          <span class="menu-card-sub" id="btn-upload-sub">${escapeHtml(uploadSub)}</span>
+        </button>
+        <button type="button" class="menu-card-btn menu-card-btn--primary" data-remote-vis="published" data-pub-id="${escapeHtml(remotePub.id)}" data-pub-label="${escapeHtml(remotePub.shortLabel)}" title="Publish publicly to the gallery">
+          <span class="menu-card-title" id="btn-publish-title">${escapeHtml(publishTitle)}</span>
+          <span class="menu-card-sub" id="btn-publish-sub">${escapeHtml(publishSub)}</span>
+        </button>
+      </div>
     `;
 
     if (primaryRemote?.url) {
       const slugText = primaryRemote.slug ? `/${primaryRemote.slug}` : primaryRemote.url;
+      const visLabel = primaryRemote.visibility === "published" ? "Published" : "Unlisted";
+      const visCls = primaryRemote.visibility === "published" ? "vis-pill--pub" : "vis-pill--unlisted";
       remoteItems += `
         <button type="button" class="menu-item menu-item--link" data-open-url="${escapeHtml(primaryRemote.url)}" title="${escapeHtml(primaryRemote.url)}">
-          <span class="menu-item-title">Open live link ↗</span>
+          <span class="menu-link-head">
+            <span class="menu-item-title">Open live link ↗</span>
+            <span class="vis-pill ${visCls}">${visLabel}</span>
+          </span>
           <span class="menu-item-sub menu-item-mono">${escapeHtml(slugText)}</span>
         </button>
       `;
@@ -857,7 +904,56 @@ function renderShareControls(deck: DeckRecord | null, hasDeck: boolean): void {
 
   shareMenu.innerHTML = sections.join('<div class="menu-divider"></div>');
 
-  shareMenu.querySelectorAll<HTMLButtonElement>("[data-pub-id]").forEach((item) => {
+  const slugInput = shareMenu.querySelector<HTMLInputElement>("#share-slug-input");
+  if (slugInput && remotePub && deck) {
+    const existingRemote = deck.publications?.[remotePub.id];
+    slugInput.addEventListener("click", (e) => e.stopPropagation());
+    slugInput.addEventListener("input", () => {
+      state.slugDraft = slugInput.value;
+      state.slugEditedByUser = true;
+      const clean = sanitizeUserSlug(slugInput.value);
+      const isSame = Boolean(existingRemote?.slug && clean === existingRemote.slug);
+      const upT = shareMenu.querySelector("#btn-upload-title");
+      const upS = shareMenu.querySelector("#btn-upload-sub");
+      const pubT = shareMenu.querySelector("#btn-publish-title");
+      const pubS = shareMenu.querySelector("#btn-publish-sub");
+      if (upT && upS) {
+        upT.textContent = isSame && existingRemote?.visibility === "published" ? "Unlist" : isSame ? "Update" : "Upload";
+        upS.textContent = isSame && existingRemote?.visibility === "published" ? "Hide from gallery" : "Unlisted link";
+      }
+      if (pubT && pubS) {
+        pubT.textContent = isSame && existingRemote?.visibility === "published" ? "Update" : "Publish";
+        pubS.textContent = isSame && existingRemote?.visibility === "published" ? "Sync in gallery" : "Show in gallery";
+      }
+    });
+  }
+
+  shareMenu.querySelectorAll<HTMLButtonElement>("[data-remote-vis]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const pubId = btn.dataset.pubId;
+      const label = btn.dataset.pubLabel || pubId || "Remote";
+      const vis = btn.dataset.remoteVis === "published" ? "published" : "unlisted";
+      const existingRemote = pubId && deck ? deck.publications?.[pubId] : undefined;
+      const rawDraft = slugInput ? slugInput.value.trim() : state.slugDraft.trim();
+      const cleaned = rawDraft ? sanitizeUserSlug(rawDraft) : "";
+      if (rawDraft && cleaned.length < 2) {
+        setStatus("Slug must be 2–64 lowercase letters, digits, '-' or '_'.", "err");
+        slugInput?.focus();
+        return;
+      }
+      // Pass explicit slug if user customized it OR if updating an existing linked slug;
+      // omit on untouched fresh decks so the server's readable slug + collision retry runs cleanly.
+      const slugToPass =
+        state.slugEditedByUser || existingRemote?.slug ? cleaned || undefined : undefined;
+      state.shareMenuOpen = false;
+      shareMenu.hidden = true;
+      if (pubId) {
+        void handlePublishVia(pubId, label, { visibility: vis, slug: slugToPass });
+      }
+    });
+  });
+
+  shareMenu.querySelectorAll<HTMLButtonElement>(".menu-item[data-pub-id]").forEach((item) => {
     item.addEventListener("click", () => {
       const pubId = item.dataset.pubId;
       const label = item.dataset.pubLabel || pubId || "Export";
@@ -1048,6 +1144,8 @@ function applyPayload(payload: ViewerPayload | undefined): void {
       state.undoStack = [];
       state.redoStack = [];
       state.editMode = false;
+      state.slugDraft = "";
+      state.slugEditedByUser = false;
     }
     if (state.attachedSlideKey) {
       void clearAskAiContext(true);
@@ -1130,15 +1228,33 @@ async function handleDeckSwitch(deckId: string): Promise<void> {
   }
 }
 
-async function handlePublishVia(publisherId: string, label: string): Promise<void> {
+async function handlePublishVia(
+  publisherId: string,
+  label: string,
+  opts?: { visibility?: "unlisted" | "published"; slug?: string },
+): Promise<void> {
   if (!state.deck || state.busyPublisherId) return;
   state.busyPublisherId = publisherId;
-  setStatus(`Running ${label}…`, "muted");
+  state.busyVisibility = opts?.visibility ?? null;
+  const actionVerb =
+    opts?.visibility === "unlisted"
+      ? `Uploading to ${label} (unlisted)…`
+      : opts?.visibility === "published"
+        ? `Publishing to ${label} (gallery)…`
+        : `Running ${label}…`;
+  setStatus(actionVerb, "muted");
   render();
   try {
+    const toolArgs: Record<string, unknown> = {
+      deckId: state.deck.id,
+      publisher: publisherId,
+    };
+    if (opts?.visibility) toolArgs.visibility = opts.visibility;
+    if (opts?.slug) toolArgs.slug = opts.slug;
+
     const res = await app.callServerTool({
       name: "publish_deck",
-      arguments: { deckId: state.deck.id, publisher: publisherId },
+      arguments: toolArgs,
     });
     if (res.isError) {
       const errMsg =
@@ -1161,9 +1277,11 @@ async function handlePublishVia(publisherId: string, label: string): Promise<voi
       }
       if (sc?.decks) state.decks = sc.decks;
       if (sc?.publishers) state.publishers = sc.publishers;
+      state.slugEditedByUser = false;
       const pub = sc?.publication;
       if (pub?.url) {
-        setStatus(`Published: ${pub.url}`, "ok");
+        const tag = pub.visibility === "published" ? "Published (gallery)" : "Uploaded (unlisted)";
+        setStatus(`${tag}: ${pub.url}`, "ok");
       } else if (pub?.filePath) {
         const shortPath = pub.filePath.replace(/^\/Users\/[^/]+/, "~");
         setStatus(`Saved: ${shortPath}`, "ok");
@@ -1176,6 +1294,7 @@ async function handlePublishVia(publisherId: string, label: string): Promise<voi
     setStatus(`Failed: ${msg}`, "err");
   } finally {
     state.busyPublisherId = null;
+    state.busyVisibility = null;
     render();
   }
 }

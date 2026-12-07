@@ -420,14 +420,70 @@ export function toDeckSummary(deck: DeckRecord): DeckSummary {
   };
 }
 
-export function slugify(input: string, fallback = "slides"): string {
-  const cleaned = input
+const SLUG_STOP_WORDS = new Set([
+  "the",
+  "a",
+  "an",
+  "of",
+  "for",
+  "and",
+  "to",
+  "in",
+  "on",
+  "with",
+  "via",
+]);
+
+/**
+ * Normalizes a user-supplied custom URL slug into a clean kebab-case token (2–64 chars).
+ */
+export function sanitizeUserSlug(input: string): string {
+  return input
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
-    .replace(/[^a-z0-9\s_-]/g, "")
-    .trim()
-    .replace(/[\s_]+/g, "-")
+    .replace(/[^a-z0-9_-]+/g, "-")
     .replace(/-+/g, "-")
-    .replace(/^-|-$/g, "")
-    .slice(0, 48);
-  return cleaned.length >= 2 ? cleaned : fallback;
+    .replace(/^[-_]+|[-_]+$/g, "")
+    .slice(0, 64)
+    .replace(/[-_]+$/g, "");
+}
+
+/**
+ * Generates a clean, readable, word-bounded URL slug (never slices a word in half).
+ */
+export function suggestReadableSlug(input: string, maxLen = 42, fallback = "slides"): string {
+  const rawWords = input
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+
+  if (rawWords.length === 0) return fallback;
+
+  const full = rawWords.join("-");
+  const words =
+    full.length <= maxLen
+      ? rawWords
+      : rawWords.filter((w, idx) => idx === 0 || !SLUG_STOP_WORDS.has(w));
+
+  const chosen: string[] = [];
+  let len = 0;
+  for (const w of words) {
+    const addLen = chosen.length === 0 ? w.length : w.length + 1;
+    if (chosen.length > 0 && len + addLen > maxLen) break;
+    chosen.push(w);
+    len += addLen;
+    if (chosen.length >= 6) break;
+  }
+
+  const result = chosen.join("-").slice(0, maxLen).replace(/^-+|-+$/g, "");
+  return result.length >= 2 ? result : fallback;
+}
+
+export function slugify(input: string, fallback = "slides"): string {
+  return suggestReadableSlug(input, 42, fallback);
 }

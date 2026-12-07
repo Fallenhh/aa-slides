@@ -138,7 +138,7 @@ Follow the contract for the chosen philosophy strictly — `create_deck` runs a 
    - `export-pdf`: Exact `960×540` 16:9 vector PDF (via local Chrome headless).
    - `export-images`: 2× (`1920×1080`) PNG per slide + composite `overview-grid.png`.
    - `export-pptx`: Hybrid native editable PowerPoint `.pptx` (native text/tables/KPIs/notes + 2× PNG embeds for SVGs & charts).
-   - `agent-artifacts`: Auto-detected remote host when `aa` CLI & credentials are configured.
+   - `agent-artifacts`: Auto-detected remote host when `aa` CLI & credentials are configured. Supports `visibility: "unlisted"` (Upload — unlisted link, hidden from gallery) vs. `visibility: "published"` (Publish — visible in the public gallery), plus an editable/auto-suggested readable kebab-case `slug` (never mid-word truncated).
    - Local UI exports default to `~/Downloads/aa-slides/<deck-id>/`; pass `outputPath` to override. Pass `recordPublication: false` for temporary Visual QA renders so `/tmp/...` paths aren't persisted in deck metadata.
 6. **`list_decks`**: List saved local decks, locked philosophy, exports/publications, and probed adapter status.
 

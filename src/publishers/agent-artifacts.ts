@@ -9,6 +9,8 @@ import {
   type PhilosophyId,
   type PublicationRecord,
   type PublisherInfo,
+  sanitizeUserSlug,
+  suggestReadableSlug,
 } from "../schema.js";
 import type { PublishOptions, SlidePublisher } from "./types.js";
 
@@ -213,9 +215,14 @@ export function createAgentArtifactsPublisher(): SlidePublisher {
 
       try {
         const existingSlug = !options?.forceNew ? existing?.slug || existing?.id : undefined;
-        const requestedSlug = options?.slug?.trim() || undefined;
+        const explicitSlug = options?.slug?.trim() ? sanitizeUserSlug(options.slug.trim()) : undefined;
+        if (options?.slug?.trim() && (!explicitSlug || explicitSlug.length < 2)) {
+          throw new Error(
+            "Invalid slug: use 2–64 lowercase letters, digits, '-' or '_' (e.g. my-deck-slides).",
+          );
+        }
         const shouldEditInPlace = Boolean(
-          existingSlug && (!requestedSlug || requestedSlug === existingSlug),
+          existingSlug && (!explicitSlug || explicitSlug === existingSlug),
         );
 
         let data: Record<string, unknown> | null = null;
@@ -248,7 +255,7 @@ export function createAgentArtifactsPublisher(): SlidePublisher {
         }
 
         if (!data) {
-          const pubArgs = [
+          const basePubArgs = [
             "publish",
             htmlFile,
             "--title",
@@ -262,17 +269,49 @@ export function createAgentArtifactsPublisher(): SlidePublisher {
             visibility === "published" ? "--published" : "--unlisted",
             "--json",
           ];
-          if (requestedSlug) {
-            pubArgs.push("--slug", requestedSlug);
+
+          if (explicitSlug) {
+            data = await runAaCommand(bin, [...basePubArgs, "--slug", explicitSlug]);
+          } else {
+            // Auto-suggest a clean word-bounded readable slug (no mid-word truncation),
+            // retrying with -2..-9 if that slug already exists on the remote service.
+            const autoBase = suggestReadableSlug(deck.title, 42, "slides");
+            let attemptErr: unknown = null;
+            for (let attempt = 0; attempt < 9; attempt++) {
+              const candidate = attempt === 0 ? autoBase : `${autoBase}-${attempt + 1}`;
+              try {
+                data = await runAaCommand(bin, [...basePubArgs, "--slug", candidate]);
+                attemptErr = null;
+                break;
+              } catch (err) {
+                const msg = err instanceof Error ? err.message : String(err);
+                if (msg.includes("HTTP 409")) {
+                  attemptErr = err;
+                  continue;
+                }
+                throw err;
+              }
+            }
+            if (!data) {
+              if (attemptErr) {
+                // Final fallback: let server pick a unique slug
+                data = await runAaCommand(bin, basePubArgs);
+              }
+            }
           }
-          data = await runAaCommand(bin, pubArgs);
         }
 
-        const art = (data.artifact as Record<string, unknown> | undefined) ?? {};
-        const slug = String(data.slug || art.slug || data.id || art.id || "");
-        const id = String(data.id || art.id || slug);
-        const url = String(data.url || art.url || "");
-        const sandboxUrl = (data.sandbox_url ?? art.sandbox_url ?? null) as string | null;
+        const art = (data?.artifact as Record<string, unknown> | undefined) ?? {};
+        const slug = String(data?.slug || art.slug || data?.id || art.id || "");
+        const id = String(data?.id || art.id || slug);
+        const url = String(data?.url || art.url || "");
+        const sandboxUrl = (data?.sandbox_url ?? art.sandbox_url ?? null) as string | null;
+        const resolvedVis =
+          art.visibility === "published" || data?.visibility === "published"
+            ? "published"
+            : art.visibility === "unlisted" || data?.visibility === "unlisted"
+              ? "unlisted"
+              : visibility;
 
         if (!url || !slug) {
           throw new Error(`Unexpected aa CLI response: ${JSON.stringify(data)}`);
@@ -284,7 +323,7 @@ export function createAgentArtifactsPublisher(): SlidePublisher {
           id,
           slug,
           url,
-          visibility,
+          visibility: resolvedVis,
           publishedAt: new Date().toISOString(),
           meta: sandboxUrl ? { sandboxUrl } : undefined,
         };
