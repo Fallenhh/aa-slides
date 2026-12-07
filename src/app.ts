@@ -16,6 +16,7 @@ import {
   type DeckRecord,
   type DeckSummary,
   PHILOSOPHIES,
+  type PhilosophyId,
   type PublicationRecord,
   type PublisherInfo,
   type Slide,
@@ -25,6 +26,21 @@ import {
 } from "./schema.js";
 
 const MAX_UNDO = 30;
+
+const COMPACT_PHILOSOPHY_LABEL: Record<PhilosophyId, string> = {
+  "claude-editorial": "Editorial",
+  "systems-keynote": "Systems",
+  "apple-keynote": "Apple",
+  "swiss-pyramid": "Swiss",
+  "karpathy-whiteboard": "Whiteboard",
+};
+
+const LOCAL_EXPORT_SUBTITLE: Record<string, string> = {
+  "local-html": "Standalone + Presenter",
+  "export-pdf": "16:9 Vector PDF",
+  "export-images": "2× PNG + Overview Grid",
+  "export-pptx": "Hybrid Editable Slides",
+};
 
 interface AppState {
   deck: DeckRecord | null;
@@ -37,7 +53,7 @@ interface AppState {
   gridOpen: boolean;
   notesOpen: boolean;
   editMode: boolean;
-  exportMenuOpen: boolean;
+  shareMenuOpen: boolean;
   loading: boolean;
   loadingTitle: string;
   busyPublisherId: string | null;
@@ -62,7 +78,7 @@ const state: AppState = {
   gridOpen: false,
   notesOpen: false,
   editMode: false,
-  exportMenuOpen: false,
+  shareMenuOpen: false,
   loading: true,
   loadingTitle: "",
   busyPublisherId: null,
@@ -76,24 +92,29 @@ const state: AppState = {
   hostContext: undefined,
 };
 
-const app = new App({ name: "aa-slides", version: "0.5.0" }, {});
+const app = new App({ name: "aa-slides", version: "0.5.1" }, {});
 
 // DOM elements
 const shellEl = document.getElementById("app-shell") as HTMLElement;
 const deckSelect = document.getElementById("deck-select") as HTMLSelectElement;
 const deckTitleEl = document.getElementById("deck-title") as HTMLElement;
 const philosophyBadge = document.getElementById("philosophy-badge") as HTMLElement;
+const historyGroup = document.getElementById("history-group") as HTMLElement;
 const btnUndo = document.getElementById("btn-undo") as HTMLButtonElement;
 const btnRedo = document.getElementById("btn-redo") as HTMLButtonElement;
 const btnEdit = document.getElementById("btn-edit") as HTMLButtonElement;
+const btnEditLabel = document.getElementById("btn-edit-label") as HTMLElement;
 const btnAskAi = document.getElementById("btn-ask-ai") as HTMLButtonElement;
+const btnAskAiLabel = document.getElementById("btn-ask-ai-label") as HTMLElement;
+const viewGroup = document.getElementById("view-group") as HTMLElement;
 const btnGrid = document.getElementById("btn-grid") as HTMLButtonElement;
 const btnNotes = document.getElementById("btn-notes") as HTMLButtonElement;
-const exportDropdown = document.getElementById("export-dropdown") as HTMLElement;
-const btnExportToggle = document.getElementById("btn-export-toggle") as HTMLButtonElement;
-const exportMenu = document.getElementById("export-menu") as HTMLElement;
-const btnPublishRemote = document.getElementById("btn-publish-remote") as HTMLButtonElement;
-const btnOpenLink = document.getElementById("btn-open-link") as HTMLButtonElement;
+const notesDot = document.getElementById("notes-dot") as HTMLElement;
+const shareDropdown = document.getElementById("share-dropdown") as HTMLElement;
+const btnShareToggle = document.getElementById("btn-share-toggle") as HTMLButtonElement;
+const btnShareLabel = document.getElementById("btn-share-label") as HTMLElement;
+const shareLiveDot = document.getElementById("share-live-dot") as HTMLElement;
+const shareMenu = document.getElementById("share-menu") as HTMLElement;
 const stageWrap = document.getElementById("stage-wrap") as HTMLElement;
 const stageBox = document.getElementById("stage-box") as HTMLElement;
 const stageScaler = document.getElementById("stage-scaler") as HTMLElement;
@@ -109,6 +130,8 @@ const notesEditor = document.getElementById("notes-editor") as HTMLTextAreaEleme
 const btnPrev = document.getElementById("btn-prev") as HTMLButtonElement;
 const btnNext = document.getElementById("btn-next") as HTMLButtonElement;
 const counterEl = document.getElementById("counter") as HTMLElement;
+const stepDotsEl = document.getElementById("step-dots") as HTMLElement;
+const progressTrack = document.getElementById("progress-track") as HTMLElement;
 const progressFill = document.getElementById("progress-fill") as HTMLElement;
 const statusEl = document.getElementById("status-text") as HTMLElement;
 
@@ -119,13 +142,14 @@ function setStatus(text: string, kind: "muted" | "ok" | "err" = "muted"): void {
   state.statusText = text;
   state.statusKind = kind;
   statusEl.textContent = text;
+  statusEl.title = text;
   statusEl.dataset.kind = kind;
 }
 
 function defaultIdleHint(): string {
-  if (state.gridOpen) return "Drag to reorder · ←/→/⧉/×";
-  if (state.editMode) return "Edit mode · click text · Esc done";
-  return "← / → navigate · E edit · G grid";
+  if (state.gridOpen) return "Drag to reorder · hover for actions";
+  if (state.editMode) return "Click text · N notes · Esc done";
+  return "←/→ · E edit · G grid";
 }
 
 function cloneSlides(slides: Slide[]): Slide[] {
@@ -197,18 +221,18 @@ function fitStage(): void {
     | { height?: number; maxHeight?: number }
     | undefined;
 
-  const padX = 28;
-  const padY = 24;
-  const availW = Math.max(260, stageWrap.clientWidth - padX);
+  const padX = 24;
+  const padY = 20;
+  const availW = Math.max(240, stageWrap.clientWidth - padX);
 
   let scale: number;
   if (fixedSurface) {
-    const availH = Math.max(160, stageWrap.clientHeight - padY);
+    const availH = Math.max(150, stageWrap.clientHeight - padY);
     scale = Math.min(availW / SLIDE_WIDTH, availH / SLIDE_HEIGHT);
   } else {
     const maxTotalH = Math.min(dims?.maxHeight || 760, 760);
-    const chromeH = 92 + (notesBar.hidden ? 0 : 96);
-    const maxStageH = Math.max(220, maxTotalH - chromeH - padY);
+    const chromeH = 82 + (notesBar.hidden ? 0 : 76);
+    const maxStageH = Math.max(200, maxTotalH - chromeH - padY);
     scale = Math.min(availW / SLIDE_WIDTH, maxStageH / SLIDE_HEIGHT);
   }
 
@@ -605,18 +629,16 @@ function renderGrid(): void {
             <div class="thumb-scaler">
               <div class="sl-canvas" data-philosophy="${phil}" data-static="1">${inner}</div>
             </div>
-          </div>
-          <div class="thumb-footer">
-            <div class="thumb-meta">
-              <span class="thumb-num">${idx + 1}.</span>
-              <span class="thumb-title">${escapeHtml(slide.title)}</span>
-            </div>
             <div class="thumb-actions">
-              <button type="button" class="thumb-act" data-act="left" data-idx="${idx}" title="Move left"${idx === 0 ? " disabled" : ""}>←</button>
-              <button type="button" class="thumb-act" data-act="right" data-idx="${idx}" title="Move right"${idx === total - 1 ? " disabled" : ""}>→</button>
+              <button type="button" class="thumb-act" data-act="left" data-idx="${idx}" title="Move earlier"${idx === 0 ? " disabled" : ""}>←</button>
+              <button type="button" class="thumb-act" data-act="right" data-idx="${idx}" title="Move later"${idx === total - 1 ? " disabled" : ""}>→</button>
               <button type="button" class="thumb-act" data-act="dup" data-idx="${idx}" title="Duplicate slide">⧉</button>
               <button type="button" class="thumb-act thumb-act--danger" data-act="del" data-idx="${idx}" title="Delete slide"${total <= 1 ? " disabled" : ""}>×</button>
             </div>
+          </div>
+          <div class="thumb-meta">
+            <span class="thumb-num">${idx + 1}</span>
+            <span class="thumb-title">${escapeHtml(slide.title)}</span>
           </div>
         </div>
       `;
@@ -638,6 +660,7 @@ function renderGrid(): void {
         state.current = idx;
         state.step = 0;
         state.gridOpen = false;
+        setStatus(defaultIdleHint(), "muted");
         render();
       });
 
@@ -648,6 +671,7 @@ function renderGrid(): void {
           state.current = idx;
           state.step = 0;
           state.gridOpen = false;
+          setStatus(defaultIdleHint(), "muted");
           render();
         }
       });
@@ -717,29 +741,28 @@ function renderDeckSelector(): void {
           `<option value="${escapeHtml(d.id)}"${d.id === currentId ? " selected" : ""}>${escapeHtml(d.title)} (${d.slideCount})</option>`,
       )
       .join("");
+    deckSelect.title = state.deck?.title || "";
   } else {
     deckSelect.hidden = true;
     deckTitleEl.hidden = false;
     deckTitleEl.textContent = state.deck?.title || "Slides";
+    deckTitleEl.title = state.deck?.title || "";
   }
 }
 
 function renderEditControls(deck: DeckRecord | null, hasDeck: boolean): void {
-  const showUndoRedo =
-    hasDeck &&
-    (state.editMode || state.gridOpen || state.undoStack.length > 0 || state.redoStack.length > 0);
-  btnUndo.hidden = !showUndoRedo;
-  btnRedo.hidden = !showUndoRedo;
+  const showHistory = hasDeck && (state.undoStack.length > 0 || state.redoStack.length > 0);
+  historyGroup.hidden = !showHistory;
   btnUndo.disabled = state.undoStack.length === 0;
   btnRedo.disabled = state.redoStack.length === 0;
 
   btnEdit.hidden = !hasDeck;
   btnEdit.disabled = !hasDeck;
   btnEdit.setAttribute("aria-pressed", String(state.editMode));
-  btnEdit.textContent = state.editMode ? "Done" : "Edit";
+  btnEditLabel.textContent = state.editMode ? "Done" : "Edit";
   btnEdit.title = state.editMode
     ? "Exit inline edit mode (Esc)"
-    : "Inline edit slide text and speaker notes (E)";
+    : "Inline edit slide text & notes (E)";
 
   const canAttach = hasDeck && Boolean(app.getHostCapabilities()?.updateModelContext);
   btnAskAi.hidden = !canAttach;
@@ -748,76 +771,125 @@ function renderEditControls(deck: DeckRecord | null, hasDeck: boolean): void {
     const attached = Boolean(key && state.attachedSlideKey === key);
     btnAskAi.setAttribute("aria-pressed", String(attached));
     btnAskAi.classList.toggle("ctrl-btn--attached", attached);
-    btnAskAi.textContent = attached ? `✓ #${state.current + 1}` : "Ask AI";
+    btnAskAiLabel.textContent = attached ? `✓ #${state.current + 1}` : "Ask AI";
     btnAskAi.title = attached
-      ? `Slide #${state.current + 1} attached to next chat message (click to clear)`
-      : `Attach slide #${state.current + 1} to your next chat message for targeted patch_slide editing`;
+      ? `Slide #${state.current + 1} attached to next message (click to clear)`
+      : `Attach slide #${state.current + 1} to next chat message for patch_slide`;
   }
 }
 
-function renderPublisherControls(deck: DeckRecord | null, hasDeck: boolean): void {
+function renderShareControls(deck: DeckRecord | null, hasDeck: boolean): void {
   const remotePub = getActiveRemotePublisher();
   const localPubs = getLocalPublishers();
-  const isBusy = state.busyPublisherId !== null;
-  const busyLocal = localPubs.find((p) => p.id === state.busyPublisherId);
+  const primaryRemote = deck ? getPrimaryRemotePublication(deck) : undefined;
+  const hasAny = Boolean(remotePub || localPubs.length > 0);
 
-  if (localPubs.length > 0) {
-    exportDropdown.hidden = false;
-    btnExportToggle.disabled = !hasDeck || isBusy;
-    btnExportToggle.setAttribute("aria-expanded", String(state.exportMenuOpen));
-    btnExportToggle.textContent = busyLocal ? `Exporting ${busyLocal.shortLabel}…` : "Export ▾";
-
-    exportMenu.hidden = !state.exportMenuOpen;
-    if (state.exportMenuOpen) {
-      exportMenu.innerHTML = localPubs
-        .map((p) => {
-          const disabledAttr = p.available ? "" : " disabled";
-          const titleAttr = p.reason
-            ? ` title="${escapeHtml(p.reason)}"`
-            : ` title="${escapeHtml(p.name)}"`;
-          const hint = p.available ? "" : " (unavailable)";
-          return `<button type="button" class="menu-item" data-pub-id="${escapeHtml(p.id)}" data-pub-label="${escapeHtml(p.shortLabel)}"${disabledAttr}${titleAttr}>${escapeHtml(p.shortLabel)}${hint}</button>`;
-        })
-        .join("");
-
-      exportMenu.querySelectorAll<HTMLButtonElement>(".menu-item").forEach((item) => {
-        item.addEventListener("click", () => {
-          const pubId = item.dataset.pubId;
-          const label = item.dataset.pubLabel || pubId || "Export";
-          state.exportMenuOpen = false;
-          exportMenu.hidden = true;
-          if (pubId) void handlePublishVia(pubId, label);
-        });
-      });
-    }
-  } else {
-    exportDropdown.hidden = true;
+  if (!hasAny) {
+    shareDropdown.hidden = true;
+    return;
   }
+
+  const isBusy = state.busyPublisherId !== null;
+  const busyPub = state.publishers.find((p) => p.id === state.busyPublisherId);
+
+  shareDropdown.hidden = false;
+  btnShareToggle.disabled = !hasDeck || isBusy;
+  btnShareToggle.setAttribute("aria-expanded", String(state.shareMenuOpen));
+  shareLiveDot.hidden = !Boolean(primaryRemote?.url) || isBusy;
+
+  if (busyPub) {
+    btnShareLabel.textContent = busyPub.kind === "remote" ? "Publishing…" : "Exporting…";
+  } else {
+    btnShareLabel.textContent = remotePub ? "Share" : "Export";
+  }
+
+  shareMenu.hidden = !state.shareMenuOpen;
+  if (!state.shareMenuOpen) return;
+
+  const sections: string[] = [];
 
   if (remotePub) {
     const existingRemote = deck?.publications?.[remotePub.id];
-    btnPublishRemote.hidden = false;
-    btnPublishRemote.disabled = !hasDeck || isBusy;
-    if (state.busyPublisherId === remotePub.id) {
-      btnPublishRemote.textContent = "Publishing…";
-    } else if (existingRemote?.url) {
-      btnPublishRemote.textContent = `Sync ${remotePub.shortLabel}`;
-    } else {
-      btnPublishRemote.textContent = `Publish · ${remotePub.shortLabel}`;
+    const pubActionLabel = existingRemote?.url
+      ? `Sync to ${remotePub.shortLabel}`
+      : `Publish to ${remotePub.shortLabel}`;
+    const pubSub = existingRemote?.url
+      ? "Update live link in place"
+      : "Upload hosted slide link";
+
+    let remoteItems = `
+      <div class="menu-section">Publish</div>
+      <button type="button" class="menu-item menu-item--primary" data-pub-id="${escapeHtml(remotePub.id)}" data-pub-label="${escapeHtml(remotePub.shortLabel)}">
+        <span class="menu-item-title">${escapeHtml(pubActionLabel)}</span>
+        <span class="menu-item-sub">${escapeHtml(pubSub)}</span>
+      </button>
+    `;
+
+    if (primaryRemote?.url) {
+      const slugText = primaryRemote.slug ? `/${primaryRemote.slug}` : primaryRemote.url;
+      remoteItems += `
+        <button type="button" class="menu-item menu-item--link" data-open-url="${escapeHtml(primaryRemote.url)}" title="${escapeHtml(primaryRemote.url)}">
+          <span class="menu-item-title">Open live link ↗</span>
+          <span class="menu-item-sub menu-item-mono">${escapeHtml(slugText)}</span>
+        </button>
+      `;
     }
-    btnPublishRemote.title = remotePub.name;
-  } else {
-    btnPublishRemote.hidden = true;
+    sections.push(remoteItems);
   }
 
-  const primaryRemote = deck ? getPrimaryRemotePublication(deck) : undefined;
-  if (primaryRemote?.url) {
-    btnOpenLink.hidden = false;
-    btnOpenLink.title = primaryRemote.url;
-    btnOpenLink.textContent = primaryRemote.slug ? `/${primaryRemote.slug} ↗` : "Open ↗";
-  } else {
-    btnOpenLink.hidden = true;
+  if (localPubs.length > 0) {
+    const localItems = localPubs
+      .map((p) => {
+        const disabledAttr = p.available ? "" : " disabled";
+        const sub = p.available
+          ? LOCAL_EXPORT_SUBTITLE[p.id] || p.name
+          : p.reason || "Unavailable";
+        return `
+          <button type="button" class="menu-item menu-item--row" data-pub-id="${escapeHtml(p.id)}" data-pub-label="${escapeHtml(p.shortLabel)}"${disabledAttr} title="${escapeHtml(p.name)}">
+            <span class="menu-item-title">${escapeHtml(p.shortLabel)}</span>
+            <span class="menu-item-sub">${escapeHtml(sub)}</span>
+          </button>
+        `;
+      })
+      .join("");
+    sections.push(`<div class="menu-section">Export Local</div>${localItems}`);
   }
+
+  shareMenu.innerHTML = sections.join('<div class="menu-divider"></div>');
+
+  shareMenu.querySelectorAll<HTMLButtonElement>("[data-pub-id]").forEach((item) => {
+    item.addEventListener("click", () => {
+      const pubId = item.dataset.pubId;
+      const label = item.dataset.pubLabel || pubId || "Export";
+      state.shareMenuOpen = false;
+      shareMenu.hidden = true;
+      if (pubId) void handlePublishVia(pubId, label);
+    });
+  });
+
+  shareMenu.querySelectorAll<HTMLButtonElement>("[data-open-url]").forEach((item) => {
+    item.addEventListener("click", () => {
+      state.shareMenuOpen = false;
+      shareMenu.hidden = true;
+      void handleOpenPublished();
+    });
+  });
+}
+
+function renderStepDots(maxStep: number): void {
+  if (state.editMode || state.gridOpen || maxStep <= 0) {
+    stepDotsEl.hidden = true;
+    stepDotsEl.innerHTML = "";
+    return;
+  }
+  stepDotsEl.hidden = false;
+  const totalDots = maxStep + 1;
+  stepDotsEl.title = `Step ${state.step + 1} of ${totalDots} (→ reveals next, Shift+→ skips slide)`;
+  stepDotsEl.innerHTML = Array.from({ length: totalDots }, (_, i) => {
+    const active = i <= state.step ? " is-filled" : "";
+    const current = i === state.step ? " is-current" : "";
+    return `<span class="step-dot${active}${current}"></span>`;
+  }).join("");
 }
 
 function render(): void {
@@ -830,23 +902,28 @@ function render(): void {
     const phil = normalizePhilosophy(deck.philosophy);
     const meta = PHILOSOPHIES[phil];
     philosophyBadge.hidden = false;
-    philosophyBadge.textContent = meta.shortName;
-    philosophyBadge.title = `${meta.name} (locked for this deck) — ${meta.tagline}`;
+    philosophyBadge.textContent = COMPACT_PHILOSOPHY_LABEL[phil] || meta.shortName;
+    philosophyBadge.title = `${meta.name} (locked) — ${meta.tagline}`;
   } else {
     philosophyBadge.hidden = true;
   }
 
+  viewGroup.hidden = !hasDeck;
   btnGrid.disabled = !hasDeck;
   btnGrid.setAttribute("aria-pressed", String(state.gridOpen));
+  btnNotes.disabled = !hasDeck || state.gridOpen;
+  btnNotes.setAttribute("aria-pressed", String(state.notesOpen && !state.gridOpen));
+
   renderEditControls(deck, hasDeck);
-  renderPublisherControls(deck, hasDeck);
+  renderShareControls(deck, hasDeck);
 
   if (!hasDeck || !deck) {
     stageBox.hidden = true;
     gridView.hidden = true;
     emptyState.hidden = false;
     notesBar.hidden = true;
-    btnNotes.hidden = true;
+    notesDot.hidden = true;
+    stepDotsEl.hidden = true;
     btnPrev.disabled = true;
     btnNext.disabled = true;
     counterEl.textContent = "0 / 0";
@@ -874,6 +951,8 @@ function render(): void {
   const maxStep = getSlideMaxStep(slide);
   state.step = Math.max(0, Math.min(maxStep, state.step));
   const phil = normalizePhilosophy(deck.philosophy);
+
+  stageBox.classList.toggle("is-editing", state.editMode && !state.gridOpen);
 
   if (state.gridOpen) {
     stageBox.hidden = true;
@@ -906,30 +985,35 @@ function render(): void {
   }
 
   const total = deck.slides.length;
-  counterEl.textContent =
-    `${state.current + 1} / ${total}` +
-    (!state.editMode && maxStep > 0 ? ` (${state.step}/${maxStep})` : "");
+  // Counter strictly shows "N / M" inside a fixed-width slot so Prev/Next buttons never shift
+  counterEl.textContent = `${state.current + 1} / ${total}`;
+  renderStepDots(maxStep);
+
   progressFill.style.width = `${((state.current + 1) / total) * 100}%`;
   btnPrev.disabled = state.current <= 0 && (state.editMode || state.step <= 0);
   btnNext.disabled = state.current >= total - 1 && (state.editMode || state.step >= maxStep);
 
+  // Notes button stays permanently mounted; subtle dot indicates whether this slide has notes.
+  // When notesOpen is true, notesBar maintains a fixed height across all slides (zero vertical jitter).
   const hasNotes = Boolean(slide.notes && slide.notes.trim());
-  const canShowNotesBtn = !state.gridOpen && (hasNotes || state.editMode);
-  btnNotes.hidden = !canShowNotesBtn;
-  btnNotes.setAttribute("aria-pressed", String(state.notesOpen && canShowNotesBtn));
+  notesDot.hidden = !hasNotes;
 
-  if (!state.gridOpen && state.editMode && state.notesOpen) {
+  if (!state.gridOpen && state.notesOpen) {
     notesBar.hidden = false;
-    notesView.hidden = true;
-    notesEditor.hidden = false;
-    if (document.activeElement !== notesEditor) {
-      notesEditor.value = slide.notes || "";
+    if (state.editMode) {
+      notesView.hidden = true;
+      notesEditor.hidden = false;
+      if (document.activeElement !== notesEditor) {
+        notesEditor.value = slide.notes || "";
+      }
+    } else {
+      notesEditor.hidden = true;
+      notesView.hidden = false;
+      notesView.classList.toggle("is-empty", !hasNotes);
+      notesView.textContent = hasNotes
+        ? slide.notes || ""
+        : "No speaker notes on this slide. Press E to add notes.";
     }
-  } else if (!state.gridOpen && hasNotes && state.notesOpen) {
-    notesBar.hidden = false;
-    notesView.hidden = false;
-    notesEditor.hidden = true;
-    notesView.textContent = slide.notes || "";
   } else {
     notesBar.hidden = true;
   }
@@ -1021,14 +1105,11 @@ function toggleEditMode(force?: boolean): void {
   const next = typeof force === "boolean" ? force : !state.editMode;
   if (next === state.editMode) return;
   state.editMode = next;
-  state.exportMenuOpen = false;
+  state.shareMenuOpen = false;
   if (next) {
     state.gridOpen = false;
-    state.notesOpen = true;
-    setStatus("Edit mode · click text · Esc done", "muted");
-  } else {
-    setStatus(defaultIdleHint(), "muted");
   }
+  setStatus(defaultIdleHint(), "muted");
   state.renderRev += 1;
   render();
 }
@@ -1134,12 +1215,8 @@ btnAskAi.addEventListener("click", () => {
 });
 btnGrid.addEventListener("click", () => {
   state.gridOpen = !state.gridOpen;
-  state.exportMenuOpen = false;
-  if (state.gridOpen) {
-    setStatus("Drag to reorder · ←/→/⧉/×", "muted");
-  } else {
-    setStatus(defaultIdleHint(), "muted");
-  }
+  state.shareMenuOpen = false;
+  setStatus(defaultIdleHint(), "muted");
   render();
 });
 btnNotes.addEventListener("click", () => {
@@ -1162,24 +1239,32 @@ notesEditor.addEventListener("keydown", (e) => {
     notesEditor.blur();
   }
 });
-btnExportToggle.addEventListener("click", (e) => {
+btnShareToggle.addEventListener("click", (e) => {
   e.stopPropagation();
-  state.exportMenuOpen = !state.exportMenuOpen;
+  state.shareMenuOpen = !state.shareMenuOpen;
   render();
 });
 document.addEventListener("click", (e) => {
-  if (state.exportMenuOpen && !exportDropdown.contains(e.target as Node)) {
-    state.exportMenuOpen = false;
+  if (state.shareMenuOpen && !shareDropdown.contains(e.target as Node)) {
+    state.shareMenuOpen = false;
     render();
   }
 });
-btnPublishRemote.addEventListener("click", () => {
-  const remotePub = getActiveRemotePublisher();
-  state.exportMenuOpen = false;
-  if (remotePub) void handlePublishVia(remotePub.id, remotePub.shortLabel);
-});
-btnOpenLink.addEventListener("click", () => {
-  void handleOpenPublished();
+progressTrack.addEventListener("click", (e) => {
+  if (!state.deck || state.deck.slides.length <= 1) return;
+  const rect = progressTrack.getBoundingClientRect();
+  if (rect.width <= 0) return;
+  const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+  const targetIdx = Math.min(
+    state.deck.slides.length - 1,
+    Math.floor(ratio * state.deck.slides.length),
+  );
+  if (targetIdx !== state.current || state.gridOpen) {
+    state.current = targetIdx;
+    state.step = 0;
+    state.gridOpen = false;
+    render();
+  }
 });
 deckSelect.addEventListener("change", () => {
   void handleDeckSwitch(deckSelect.value);
@@ -1250,21 +1335,25 @@ window.addEventListener("keydown", (e) => {
   } else if (e.key === "g" || e.key === "G") {
     if (state.deck) {
       state.gridOpen = !state.gridOpen;
+      setStatus(defaultIdleHint(), "muted");
       render();
     }
   } else if (e.key === "Escape") {
-    if (state.exportMenuOpen) {
-      state.exportMenuOpen = false;
+    if (state.shareMenuOpen) {
+      state.shareMenuOpen = false;
       render();
     } else if (state.gridOpen) {
       state.gridOpen = false;
+      setStatus(defaultIdleHint(), "muted");
       render();
     } else if (state.editMode) {
       toggleEditMode(false);
     }
   } else if (e.key === "n" || e.key === "N") {
-    state.notesOpen = !state.notesOpen;
-    render();
+    if (state.deck && !state.gridOpen) {
+      state.notesOpen = !state.notesOpen;
+      render();
+    }
   }
 });
 

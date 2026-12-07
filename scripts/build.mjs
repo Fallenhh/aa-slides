@@ -50,7 +50,7 @@ const appBuild = await esbuild.build({
 });
 const appJs = appBuild.outputFiles[0].text.replace(/<\/script/gi, "<\\/script");
 
-// 4. Assemble single-file dist/viewer.html (no runtime theme switcher; read-only locked philosophy badge)
+// 4. Assemble single-file dist/viewer.html
 const viewerHtml = `<!doctype html>
 <html lang="en">
 <head>
@@ -59,13 +59,14 @@ const viewerHtml = `<!doctype html>
   <title>Slides</title>
   <style>
     * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
     html, body {
       margin: 0;
       padding: 0;
       background: var(--color-background-primary, #f7f7f5);
       color: var(--color-text-primary, #1f1f1f);
       font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif);
-      font-size: 13px;
+      font-size: 12.5px;
       line-height: 1.4;
       -webkit-font-smoothing: antialiased;
     }
@@ -82,140 +83,232 @@ const viewerHtml = `<!doctype html>
       overflow: hidden;
     }
 
+    /* ---- Top Bar ---- */
     .topbar {
-      height: 44px;
-      padding: 0 12px;
+      height: 40px;
+      padding: 0 10px;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 10px;
+      gap: 8px;
       background: var(--color-background-secondary, #efeee9);
-      border-bottom: 1px solid var(--color-border-primary, rgba(0, 0, 0, 0.1));
+      border-bottom: 1px solid var(--color-border-primary, rgba(128, 128, 128, 0.22));
       flex-shrink: 0;
     }
 
     .topbar-left {
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 6px;
       min-width: 0;
-      flex: 1;
+      flex: 1 1 auto;
+      overflow: hidden;
     }
 
     .deck-title {
       font-weight: 600;
-      font-size: 13px;
+      font-size: 12.5px;
       color: var(--color-text-primary, #1f1f1f);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
+      min-width: 0;
     }
 
     .deck-select {
+      min-width: 72px;
       max-width: 240px;
-      padding: 4px 8px;
+      width: auto;
+      flex: 0 1 220px;
+      height: 26px;
+      padding: 0 22px 0 8px;
       border-radius: 6px;
-      border: 1px solid var(--color-border-primary, rgba(0, 0, 0, 0.15));
-      background: var(--color-background-primary, #ffffff);
+      border: 1px solid transparent;
+      background-color: transparent;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none' stroke='%23888' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5'/%3E%3C/svg%3E");
+      background-repeat: no-repeat;
+      background-position: right 6px center;
+      appearance: none;
       color: var(--color-text-primary, #1f1f1f);
       font: inherit;
       font-size: 12.5px;
-      font-weight: 500;
+      font-weight: 600;
       cursor: pointer;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .deck-select:hover {
+      background-color: var(--color-background-tertiary, rgba(128, 128, 128, 0.12));
+      border-color: var(--color-border-primary, rgba(128, 128, 128, 0.22));
+    }
+    .deck-select:focus-visible {
+      outline: 2px solid var(--color-ring-info, #0155bf);
+      outline-offset: -1px;
     }
 
     .philosophy-badge {
-      font-size: 11px;
+      font-size: 10.5px;
       font-weight: 500;
-      padding: 2px 8px;
+      padding: 2px 7px;
       border-radius: 99px;
-      background: var(--color-background-tertiary, rgba(0, 0, 0, 0.08));
-      color: var(--color-text-secondary, #555);
+      background: var(--color-background-tertiary, rgba(128, 128, 128, 0.14));
+      color: var(--color-text-secondary, #666);
       white-space: nowrap;
       flex-shrink: 0;
       user-select: none;
     }
-    .philosophy-badge[hidden] { display: none; }
 
     .topbar-right {
       display: flex;
       align-items: center;
-      gap: 6px;
+      gap: 5px;
       flex-shrink: 0;
     }
 
+    /* ---- Buttons & Segmented Groups ---- */
     .ctrl-btn {
       appearance: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      height: 26px;
+      padding: 0 8px;
       background: var(--color-background-primary, #ffffff);
       color: var(--color-text-primary, #1f1f1f);
-      border: 1px solid var(--color-border-primary, rgba(0, 0, 0, 0.15));
+      border: 1px solid var(--color-border-primary, rgba(128, 128, 128, 0.25));
       border-radius: 6px;
-      padding: 4px 8px;
       font: inherit;
       font-size: 11.5px;
       font-weight: 500;
       cursor: pointer;
       white-space: nowrap;
+      user-select: none;
+      position: relative;
+      transition: background-color 110ms ease, border-color 110ms ease, color 110ms ease;
     }
-    .ctrl-btn[hidden] { display: none; }
-    .ctrl-btn--icon {
-      padding: 4px 7px;
-      font-size: 12.5px;
-      line-height: 1.1;
+    .ctrl-btn svg {
+      width: 13px;
+      height: 13px;
+      flex-shrink: 0;
+      display: block;
     }
     .ctrl-btn:hover:not(:disabled) {
-      background: var(--color-background-tertiary, rgba(0, 0, 0, 0.07));
+      background: var(--color-background-tertiary, rgba(128, 128, 128, 0.14));
+    }
+    .ctrl-btn:focus-visible {
+      outline: 2px solid var(--color-ring-info, #0155bf);
+      outline-offset: 1px;
     }
     .ctrl-btn[aria-pressed="true"] {
-      background: var(--color-background-tertiary, rgba(0, 0, 0, 0.12));
+      background: var(--color-background-tertiary, rgba(128, 128, 128, 0.2));
+      color: var(--color-text-primary, #1f1f1f);
       font-weight: 600;
     }
     .ctrl-btn:disabled {
-      opacity: 0.42;
+      opacity: 0.38;
       cursor: default;
     }
+
+    .ctrl-btn--icon {
+      width: 28px;
+      padding: 0;
+    }
     .ctrl-btn--primary {
-      border-color: var(--color-border-info, rgba(1, 85, 191, 0.35));
+      border-color: var(--color-border-info, rgba(1, 85, 191, 0.4));
       color: var(--color-text-info, #0155bf);
     }
     .ctrl-btn--edit[aria-pressed="true"] {
+      background: var(--color-background-info, rgba(1, 85, 191, 0.14));
       border-color: var(--color-border-info, rgba(1, 85, 191, 0.45));
-      background: rgba(1, 85, 191, 0.12);
       color: var(--color-text-info, #0155bf);
     }
     .ctrl-btn--attached {
-      border-color: var(--color-border-success, rgba(61, 107, 91, 0.45));
-      background: rgba(45, 106, 79, 0.12);
+      background: var(--color-background-success, rgba(45, 106, 79, 0.14));
+      border-color: var(--color-border-success, rgba(45, 106, 79, 0.45));
       color: var(--color-text-success, #2d6a4f);
-    }
-    .ctrl-btn--link {
-      border-color: var(--color-border-success, rgba(61, 107, 91, 0.35));
-      color: var(--color-text-success, #2d6a4f);
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-size: 11.5px;
     }
 
-    .export-dropdown {
+    .btn-group {
+      display: inline-flex;
+      align-items: center;
+      border-radius: 6px;
+      border: 1px solid var(--color-border-primary, rgba(128, 128, 128, 0.25));
+      background: var(--color-background-primary, #ffffff);
+      overflow: hidden;
+    }
+    .btn-group .ctrl-btn {
+      border: 0;
+      border-radius: 0;
+      height: 24px;
+      background: transparent;
+    }
+    .btn-group .ctrl-btn + .ctrl-btn {
+      border-left: 1px solid var(--color-border-primary, rgba(128, 128, 128, 0.22));
+    }
+    .btn-group .ctrl-btn:hover:not(:disabled) {
+      background: var(--color-background-tertiary, rgba(128, 128, 128, 0.14));
+    }
+    .btn-group .ctrl-btn[aria-pressed="true"] {
+      background: var(--color-background-tertiary, rgba(128, 128, 128, 0.22));
+    }
+
+    .dot-indicator {
+      position: absolute;
+      top: 4px;
+      right: 4px;
+      width: 5px;
+      height: 5px;
+      border-radius: 99px;
+      background: var(--color-ring-info, #0155bf);
+      pointer-events: none;
+    }
+    .live-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 99px;
+      background: var(--color-text-success, #2d6a4f);
+      flex-shrink: 0;
+    }
+
+    /* ---- Unified Share / Export Popover ---- */
+    .share-dropdown {
       position: relative;
       display: inline-flex;
     }
-    .export-dropdown[hidden] { display: none; }
-    .export-menu {
+    .share-menu {
       position: absolute;
       top: calc(100% + 5px);
       right: 0;
-      min-width: 156px;
+      min-width: 228px;
+      max-width: 272px;
+      max-height: calc(100vh - 54px);
+      overflow-y: auto;
       padding: 4px;
-      border-radius: 8px;
-      border: 1px solid var(--color-border-primary, rgba(0, 0, 0, 0.16));
+      border-radius: 9px;
+      border: 1px solid var(--color-border-primary, rgba(128, 128, 128, 0.26));
       background: var(--color-background-primary, #ffffff);
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.24);
       display: flex;
       flex-direction: column;
-      gap: 2px;
-      z-index: 40;
+      gap: 1px;
+      z-index: 50;
     }
-    .export-menu[hidden] { display: none; }
+    .menu-section {
+      padding: 4px 8px 2px;
+      font-size: 9.5px;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--color-text-secondary, #777);
+      user-select: none;
+    }
+    .menu-divider {
+      height: 1px;
+      margin: 3px 4px;
+      background: var(--color-border-primary, rgba(128, 128, 128, 0.2));
+    }
     .menu-item {
       appearance: none;
       width: 100%;
@@ -223,29 +316,64 @@ const viewerHtml = `<!doctype html>
       background: transparent;
       color: var(--color-text-primary, #1f1f1f);
       border: 0;
-      border-radius: 5px;
-      padding: 6px 10px;
+      border-radius: 6px;
+      padding: 5px 8px;
       font: inherit;
-      font-size: 12px;
-      font-weight: 500;
       cursor: pointer;
-      white-space: nowrap;
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+    }
+    .menu-item--row {
+      flex-direction: row;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
     }
     .menu-item:hover:not(:disabled) {
-      background: var(--color-background-tertiary, rgba(0, 0, 0, 0.08));
+      background: var(--color-background-tertiary, rgba(128, 128, 128, 0.14));
     }
     .menu-item:disabled {
       opacity: 0.42;
       cursor: default;
     }
+    .menu-item-title {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--color-text-primary, #1f1f1f);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .menu-item--primary .menu-item-title {
+      color: var(--color-text-info, #0155bf);
+      font-weight: 600;
+    }
+    .menu-item--link .menu-item-title {
+      color: var(--color-text-success, #2d6a4f);
+    }
+    .menu-item-sub {
+      font-size: 10.5px;
+      color: var(--color-text-secondary, #666);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .menu-item--row .menu-item-sub {
+      flex-shrink: 0;
+    }
+    .menu-item-mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
 
+    /* ---- Stage ---- */
     .stage-wrap {
       position: relative;
       display: flex;
       align-items: center;
       justify-content: center;
-      padding: 12px 14px;
-      min-height: 240px;
+      padding: 10px 12px;
+      min-height: 210px;
       overflow: hidden;
     }
     .app-shell.is-full-viewport .stage-wrap {
@@ -257,56 +385,58 @@ const viewerHtml = `<!doctype html>
       position: relative;
       border-radius: 8px;
       overflow: hidden;
-      box-shadow: 0 8px 28px rgba(0, 0, 0, 0.18), 0 0 0 1px var(--color-border-primary, rgba(0, 0, 0, 0.14));
+      box-shadow: 0 8px 26px rgba(0, 0, 0, 0.18), 0 0 0 1px var(--color-border-primary, rgba(128, 128, 128, 0.22));
       flex-shrink: 0;
+      transition: box-shadow 140ms ease;
     }
-    .stage-box[hidden] { display: none; }
+    .stage-box.is-editing {
+      box-shadow: 0 8px 26px rgba(0, 0, 0, 0.18), 0 0 0 2px var(--color-ring-info, #0155bf);
+    }
     .stage-scaler { transform-origin: top left; }
 
     .empty-state {
-      max-width: 460px;
-      padding: 32px 24px;
+      max-width: 440px;
+      padding: 28px 20px;
       text-align: center;
       display: flex;
       flex-direction: column;
       align-items: center;
       gap: 10px;
     }
-    .empty-state[hidden] { display: none; }
     .empty-title {
       margin: 0;
-      font-size: 16px;
+      font-size: 15px;
       font-weight: 600;
       color: var(--color-text-primary, #1f1f1f);
     }
     .empty-desc {
       margin: 0;
-      font-size: 13px;
+      font-size: 12.5px;
       line-height: 1.5;
       color: var(--color-text-secondary, #666);
     }
 
+    /* ---- Grid View ---- */
     .grid-view {
       width: 100%;
-      max-height: 520px;
+      max-height: 480px;
       overflow: auto;
-      padding: 4px;
+      padding: 2px;
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
-      gap: 12px;
+      grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
+      gap: 10px;
       align-content: start;
     }
     .app-shell.is-full-viewport .grid-view {
       position: absolute;
       inset: 0;
       max-height: none;
-      padding: 14px;
+      padding: 12px;
     }
-    .grid-view[hidden] { display: none; }
 
     .thumb-card {
-      border: 2px solid var(--color-border-primary, rgba(0, 0, 0, 0.12));
-      border-radius: 7px;
+      border: 1.5px solid var(--color-border-primary, rgba(128, 128, 128, 0.22));
+      border-radius: 8px;
       padding: 5px;
       background: var(--color-background-secondary, #efeee9);
       color: var(--color-text-primary, #1f1f1f);
@@ -314,14 +444,17 @@ const viewerHtml = `<!doctype html>
       text-align: left;
       display: flex;
       flex-direction: column;
-      gap: 5px;
+      gap: 6px;
       transition: opacity 120ms ease, border-color 120ms ease, transform 120ms ease;
+    }
+    .thumb-card:hover {
+      border-color: var(--color-border-secondary, rgba(128, 128, 128, 0.45));
     }
     .thumb-card.active {
       border-color: var(--color-ring-info, #0155bf);
     }
     .thumb-card.is-dragging {
-      opacity: 0.45;
+      opacity: 0.42;
     }
     .thumb-card.is-drag-over {
       border-color: var(--color-ring-info, #0155bf);
@@ -333,138 +466,229 @@ const viewerHtml = `<!doctype html>
       width: 100%;
       aspect-ratio: 16 / 9;
       overflow: hidden;
-      border-radius: 4px;
-      pointer-events: none;
+      border-radius: 5px;
     }
     .thumb-scaler {
       position: absolute;
       top: 0;
       left: 0;
       transform-origin: top left;
+      pointer-events: none;
     }
-    .thumb-footer {
+    .thumb-actions {
+      position: absolute;
+      top: 5px;
+      right: 5px;
       display: flex;
       align-items: center;
-      justify-content: space-between;
-      gap: 6px;
-      min-width: 0;
+      gap: 2px;
+      padding: 2px;
+      border-radius: 6px;
+      background: rgba(18, 18, 22, 0.8);
+      backdrop-filter: blur(6px);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 110ms ease;
+    }
+    .thumb-card:hover .thumb-actions,
+    .thumb-card:focus-within .thumb-actions,
+    .thumb-card.active .thumb-actions {
+      opacity: 1;
+      pointer-events: auto;
+    }
+    .thumb-act {
+      appearance: none;
+      border: 0;
+      background: transparent;
+      color: #f4f4f5;
+      border-radius: 4px;
+      width: 20px;
+      height: 20px;
+      padding: 0;
+      font-size: 11px;
+      line-height: 1;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .thumb-act:hover:not(:disabled) {
+      background: rgba(255, 255, 255, 0.18);
+    }
+    .thumb-act--danger:hover:not(:disabled) {
+      background: rgba(220, 38, 38, 0.72);
+      color: #ffffff;
+    }
+    .thumb-act:disabled {
+      opacity: 0.3;
+      cursor: default;
     }
     .thumb-meta {
       display: flex;
-      gap: 4px;
+      align-items: baseline;
+      gap: 5px;
       font-size: 11px;
       color: var(--color-text-secondary, #555);
       white-space: nowrap;
       overflow: hidden;
-      text-overflow: ellipsis;
-      min-width: 0;
-      flex: 1;
+      padding: 0 2px;
     }
     .thumb-num {
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      opacity: 0.75;
+      font-size: 10.5px;
+      opacity: 0.7;
       flex-shrink: 0;
     }
     .thumb-title {
       overflow: hidden;
       text-overflow: ellipsis;
-    }
-    .thumb-actions {
-      display: flex;
-      align-items: center;
-      gap: 2px;
-      flex-shrink: 0;
-    }
-    .thumb-act {
-      appearance: none;
-      border: 1px solid var(--color-border-primary, rgba(0, 0, 0, 0.14));
-      background: var(--color-background-primary, #ffffff);
-      color: var(--color-text-secondary, #444);
-      border-radius: 4px;
-      padding: 1px 4px;
-      font-size: 10.5px;
-      line-height: 1.25;
-      cursor: pointer;
-    }
-    .thumb-act:hover:not(:disabled) {
-      background: var(--color-background-tertiary, rgba(0, 0, 0, 0.1));
-      color: var(--color-text-primary, #111);
-    }
-    .thumb-act--danger:hover:not(:disabled) {
-      border-color: rgba(193, 18, 31, 0.35);
-      color: var(--color-text-danger, #c1121f);
-    }
-    .thumb-act:disabled {
-      opacity: 0.32;
-      cursor: default;
+      color: var(--color-text-primary, #1f1f1f);
+      font-weight: 500;
     }
 
+    /* ---- Fixed-Height Notes Drawer (Zero Vertical Jitter) ---- */
     .notes-bar {
-      padding: 8px 14px;
+      height: 76px;
+      padding: 8px 12px;
       background: var(--color-background-secondary, #efeee9);
-      border-top: 1px solid var(--color-border-primary, rgba(0, 0, 0, 0.1));
-      font-size: 12.5px;
-      line-height: 1.5;
+      border-top: 1px solid var(--color-border-primary, rgba(128, 128, 128, 0.22));
+      font-size: 12px;
+      line-height: 1.48;
       color: var(--color-text-secondary, #555);
-      max-height: 104px;
       overflow: auto;
       flex-shrink: 0;
     }
-    .notes-bar[hidden] { display: none; }
-    .notes-view[hidden] { display: none; }
+    .notes-view.is-empty {
+      opacity: 0.6;
+      font-style: italic;
+    }
     .notes-editor {
       width: 100%;
-      min-height: 52px;
-      max-height: 82px;
-      resize: vertical;
-      border: 1px solid var(--color-border-primary, rgba(0, 0, 0, 0.16));
+      height: 100%;
+      resize: none;
+      border: 1px solid var(--color-border-primary, rgba(128, 128, 128, 0.26));
       border-radius: 6px;
-      padding: 6px 9px;
+      padding: 5px 8px;
       background: var(--color-background-primary, #ffffff);
       color: var(--color-text-primary, #1f1f1f);
       font: inherit;
-      font-size: 12.5px;
+      font-size: 12px;
       line-height: 1.45;
     }
     .notes-editor:focus {
       outline: 2px solid var(--color-ring-info, #0155bf);
       outline-offset: -1px;
     }
-    .notes-editor[hidden] { display: none; }
 
+    /* ---- Bottom Bar (Strict Fixed Nav Coordinates) ---- */
     .bottombar {
-      height: 44px;
-      padding: 0 12px;
+      height: 40px;
+      padding: 0 10px;
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 10px;
       background: var(--color-background-secondary, #efeee9);
-      border-top: 1px solid var(--color-border-primary, rgba(0, 0, 0, 0.1));
+      border-top: 1px solid var(--color-border-primary, rgba(128, 128, 128, 0.22));
       flex-shrink: 0;
     }
 
-    .nav-group {
+    .nav-cluster {
       display: flex;
       align-items: center;
-      gap: 6px;
+      gap: 8px;
       flex-shrink: 0;
     }
 
+    .nav-pill {
+      display: inline-flex;
+      align-items: center;
+      height: 26px;
+      border-radius: 6px;
+      border: 1px solid var(--color-border-primary, rgba(128, 128, 128, 0.25));
+      background: var(--color-background-primary, #ffffff);
+      overflow: hidden;
+      flex-shrink: 0;
+    }
+    .nav-pill .nav-btn {
+      appearance: none;
+      width: 28px;
+      height: 24px;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      color: var(--color-text-primary, #1f1f1f);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .nav-pill .nav-btn:hover:not(:disabled) {
+      background: var(--color-background-tertiary, rgba(128, 128, 128, 0.14));
+    }
+    .nav-pill .nav-btn:disabled {
+      opacity: 0.35;
+      cursor: default;
+    }
+    .nav-pill .nav-btn svg {
+      width: 14px;
+      height: 14px;
+      display: block;
+    }
     .counter {
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-size: 12px;
-      font-variant-numeric: tabular-nums;
-      min-width: 48px;
+      width: 52px;
+      flex-shrink: 0;
       text-align: center;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11.5px;
+      font-weight: 500;
+      font-variant-numeric: tabular-nums;
       color: var(--color-text-secondary, #555);
+      border-left: 1px solid var(--color-border-primary, rgba(128, 128, 128, 0.18));
+      border-right: 1px solid var(--color-border-primary, rgba(128, 128, 128, 0.18));
+      line-height: 24px;
+      user-select: none;
+    }
+
+    .step-dots {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 0 6px;
+      height: 20px;
+      border-radius: 99px;
+      background: var(--color-background-tertiary, rgba(128, 128, 128, 0.12));
+      flex-shrink: 0;
+    }
+    .step-dot {
+      width: 5px;
+      height: 5px;
+      border-radius: 99px;
+      background: var(--color-border-secondary, rgba(128, 128, 128, 0.4));
+      transition: background-color 140ms ease, transform 140ms ease;
+    }
+    .step-dot.is-filled {
+      background: var(--color-ring-info, #0155bf);
+    }
+    .step-dot.is-current {
+      transform: scale(1.25);
     }
 
     .progress-track {
-      flex: 1;
-      max-width: 240px;
+      flex: 1 1 80px;
+      max-width: 200px;
+      min-width: 48px;
+      height: 18px;
+      display: flex;
+      align-items: center;
+      cursor: pointer;
+    }
+    .progress-rail {
+      width: 100%;
       height: 4px;
-      background: var(--color-border-primary, rgba(0, 0, 0, 0.14));
+      background: var(--color-border-primary, rgba(128, 128, 128, 0.24));
       border-radius: 99px;
       overflow: hidden;
     }
@@ -472,26 +696,32 @@ const viewerHtml = `<!doctype html>
       height: 100%;
       width: 0%;
       background: var(--color-ring-info, #0155bf);
+      transition: width 160ms ease-out;
     }
 
     .status-text {
-      font-size: 11.5px;
+      font-size: 11px;
       color: var(--color-text-secondary, #666);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
-      max-width: 260px;
+      flex: 0 1 210px;
+      min-width: 0;
       text-align: right;
     }
     .status-text[data-kind="ok"] { color: var(--color-text-success, #2d6a4f); }
     .status-text[data-kind="err"] { color: var(--color-text-danger, #c1121f); }
 
-    @media (max-width: 680px) {
+    @media (max-width: 600px) {
       .philosophy-badge { display: none; }
     }
-    @media (max-width: 560px) {
+    @media (max-width: 520px) {
       .progress-track { display: none; }
-      .status-text { max-width: 140px; }
+      .status-text { flex-basis: 150px; }
+    }
+    @media (max-width: 440px) {
+      #btn-edit-label { display: none; }
+      #btn-edit { width: 28px; padding: 0; }
     }
 
     ${SLIDE_CANVAS_CSS}
@@ -506,18 +736,43 @@ const viewerHtml = `<!doctype html>
         <span class="philosophy-badge" id="philosophy-badge" hidden></span>
       </div>
       <div class="topbar-right">
-        <button class="ctrl-btn ctrl-btn--icon" id="btn-undo" type="button" title="Undo (Cmd/Ctrl+Z)" hidden>↶</button>
-        <button class="ctrl-btn ctrl-btn--icon" id="btn-redo" type="button" title="Redo (Cmd/Ctrl+Shift+Z)" hidden>↷</button>
-        <button class="ctrl-btn ctrl-btn--edit" id="btn-edit" type="button" aria-pressed="false" hidden>Edit</button>
-        <button class="ctrl-btn" id="btn-ask-ai" type="button" aria-pressed="false" hidden>Ask AI</button>
-        <button class="ctrl-btn" id="btn-grid" type="button" aria-pressed="false">Grid</button>
-        <button class="ctrl-btn" id="btn-notes" type="button" aria-pressed="false" hidden>Notes</button>
-        <div class="export-dropdown" id="export-dropdown" hidden>
-          <button class="ctrl-btn" id="btn-export-toggle" type="button" aria-haspopup="menu" aria-expanded="false">Export ▾</button>
-          <div class="export-menu" id="export-menu" role="menu" hidden></div>
+        <div class="btn-group" id="history-group" hidden>
+          <button class="ctrl-btn ctrl-btn--icon" id="btn-undo" type="button" title="Undo (Cmd/Ctrl+Z)" aria-label="Undo">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6.5H10a3.5 3.5 0 1 1 0 7H7.5"/><path d="M7 4L4.2 6.5 7 9"/></svg>
+          </button>
+          <button class="ctrl-btn ctrl-btn--icon" id="btn-redo" type="button" title="Redo (Cmd/Ctrl+Shift+Z)" aria-label="Redo">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M11.5 6.5H6a3.5 3.5 0 1 0 0 7h2.5"/><path d="M9 4l2.8 2.5L9 9"/></svg>
+          </button>
         </div>
-        <button class="ctrl-btn ctrl-btn--primary" id="btn-publish-remote" type="button" hidden>Publish</button>
-        <button class="ctrl-btn ctrl-btn--link" id="btn-open-link" type="button" hidden></button>
+
+        <button class="ctrl-btn ctrl-btn--edit" id="btn-edit" type="button" aria-pressed="false" hidden>
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M11.3 2.7a1.5 1.5 0 0 1 2.1 2.1L5.6 12.6 2.5 13.5l.9-3.1 7.9-7.7Z"/></svg>
+          <span id="btn-edit-label">Edit</span>
+        </button>
+
+        <button class="ctrl-btn" id="btn-ask-ai" type="button" aria-pressed="false" hidden>
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2l1.3 3.7L13 7l-3.7 1.3L8 12l-1.3-3.7L3 7l3.7-1.3L8 2Z"/></svg>
+          <span id="btn-ask-ai-label">Ask AI</span>
+        </button>
+
+        <div class="btn-group" id="view-group" hidden>
+          <button class="ctrl-btn ctrl-btn--icon" id="btn-grid" type="button" aria-pressed="false" title="Grid overview (G)" aria-label="Grid overview">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="2.2" y="2.2" width="4.6" height="4.6" rx="1"/><rect x="9.2" y="2.2" width="4.6" height="4.6" rx="1"/><rect x="2.2" y="9.2" width="4.6" height="4.6" rx="1"/><rect x="9.2" y="9.2" width="4.6" height="4.6" rx="1"/></svg>
+          </button>
+          <button class="ctrl-btn ctrl-btn--icon" id="btn-notes" type="button" aria-pressed="false" title="Speaker notes (N)" aria-label="Speaker notes">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h10M3 8h10M3 12h6"/></svg>
+            <span class="dot-indicator" id="notes-dot" hidden></span>
+          </button>
+        </div>
+
+        <div class="share-dropdown" id="share-dropdown" hidden>
+          <button class="ctrl-btn ctrl-btn--primary" id="btn-share-toggle" type="button" aria-haspopup="menu" aria-expanded="false">
+            <span class="live-dot" id="share-live-dot" hidden></span>
+            <span id="btn-share-label">Share</span>
+            <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="width:10px;height:10px;opacity:0.75"><path d="M3 4.5L6 7.5L9 4.5"/></svg>
+          </button>
+          <div class="share-menu" id="share-menu" role="menu" hidden></div>
+        </div>
       </div>
     </header>
 
@@ -539,18 +794,29 @@ const viewerHtml = `<!doctype html>
 
     <aside class="notes-bar" id="notes-bar" hidden>
       <div class="notes-view" id="notes-view"></div>
-      <textarea class="notes-editor" id="notes-editor" rows="2" placeholder="Add speaker notes for this slide…" hidden></textarea>
+      <textarea class="notes-editor" id="notes-editor" placeholder="Add speaker notes for this slide…" hidden></textarea>
     </aside>
 
     <footer class="bottombar">
-      <div class="nav-group">
-        <button class="ctrl-btn" id="btn-prev" type="button">← Prev</button>
-        <span class="counter" id="counter">0 / 0</span>
-        <button class="ctrl-btn" id="btn-next" type="button">Next →</button>
+      <div class="nav-cluster">
+        <div class="nav-pill">
+          <button class="nav-btn" id="btn-prev" type="button" title="Previous (←)" aria-label="Previous slide">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.5L5.5 8 10 12.5"/></svg>
+          </button>
+          <span class="counter" id="counter">0 / 0</span>
+          <button class="nav-btn" id="btn-next" type="button" title="Next (→ / Space)" aria-label="Next slide">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5L10.5 8 6 12.5"/></svg>
+          </button>
+        </div>
+        <div class="step-dots" id="step-dots" hidden></div>
       </div>
-      <div class="progress-track" aria-hidden="true">
-        <div class="progress-fill" id="progress-fill"></div>
+
+      <div class="progress-track" id="progress-track" title="Click to jump to a slide">
+        <div class="progress-rail">
+          <div class="progress-fill" id="progress-fill"></div>
+        </div>
       </div>
+
       <div class="status-text" id="status-text" data-kind="muted"></div>
     </footer>
   </div>
@@ -565,5 +831,5 @@ await fs.writeFile(path.join(distDir, "viewer.html"), viewerHtml, "utf-8");
 const serverStat = await fs.stat(path.join(distDir, "server.mjs"));
 const viewerStat = await fs.stat(path.join(distDir, "viewer.html"));
 console.log(
-  `Built aa-slides v0.5.0: server.mjs (${(serverStat.size / 1024).toFixed(1)} KB), viewer.html (${(viewerStat.size / 1024).toFixed(1)} KB)`,
+  `Built aa-slides v0.5.1: server.mjs (${(serverStat.size / 1024).toFixed(1)} KB), viewer.html (${(viewerStat.size / 1024).toFixed(1)} KB)`,
 );
