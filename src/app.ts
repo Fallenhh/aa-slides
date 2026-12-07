@@ -100,7 +100,7 @@ const state: AppState = {
   hostContext: undefined,
 };
 
-const app = new App({ name: "aa-slides", version: "0.5.5" }, {});
+const app = new App({ name: "aa-slides", version: "0.5.7" }, {});
 
 // DOM elements
 const shellEl = document.getElementById("app-shell") as HTMLElement;
@@ -199,10 +199,21 @@ function isFocusInsideEditor(): boolean {
   return active === notesEditor || (slideCanvas.contains(active) && active.isContentEditable);
 }
 
-function applySteps(): void {
-  slideCanvas.querySelectorAll("[data-step]").forEach((el) => {
+let prevStepRenderedSlide = -1;
+let prevStepRenderedDeck = "";
+let prevStepValue = 0;
+
+function applySteps(justRevealedStep: number): void {
+  slideCanvas.querySelectorAll<HTMLElement>("[data-step]").forEach((el) => {
     const req = parseInt(el.getAttribute("data-step") || "0", 10);
     el.classList.toggle("sl-step-hidden", !state.editMode && req > state.step);
+    if (!state.editMode && justRevealedStep > 0 && req === justRevealedStep) {
+      el.classList.remove("sl-step-fresh");
+      void el.offsetWidth;
+      el.classList.add("sl-step-fresh");
+    } else {
+      el.classList.remove("sl-step-fresh");
+    }
   });
 }
 
@@ -984,20 +995,51 @@ function renderShareControls(deck: DeckRecord | null, hasDeck: boolean): void {
   });
 }
 
-function renderStepDots(maxStep: number): void {
+function renderStepDots(maxStep: number, didStepChange: boolean): void {
   if (state.editMode || state.gridOpen || maxStep <= 0) {
     stepDotsEl.hidden = true;
+    stepDotsEl.dataset.slide = "";
     stepDotsEl.innerHTML = "";
     return;
   }
   stepDotsEl.hidden = false;
   const totalDots = maxStep + 1;
-  stepDotsEl.title = `Step ${state.step + 1} of ${totalDots} (→ reveals next, Shift+→ skips slide)`;
-  stepDotsEl.innerHTML = Array.from({ length: totalDots }, (_, i) => {
-    const active = i <= state.step ? " is-filled" : "";
-    const current = i === state.step ? " is-current" : "";
-    return `<span class="step-dot${active}${current}"></span>`;
-  }).join("");
+  const deckKey = `${state.deck?.id || ""}:${state.current}`;
+  stepDotsEl.title = `Step ${state.step + 1} of ${totalDots} (click segment or press →; Shift+→ skips slide)`;
+
+  // Reuse DOM nodes on the same slide so the active segment smoothly morphs width!
+  if (stepDotsEl.dataset.slide !== deckKey || stepDotsEl.dataset.total !== String(totalDots)) {
+    stepDotsEl.dataset.slide = deckKey;
+    stepDotsEl.dataset.total = String(totalDots);
+    const segs = Array.from(
+      { length: totalDots },
+      (_, i) =>
+        `<button type="button" class="step-seg" data-seg="${i}" aria-label="Step ${i + 1} of ${totalDots}"></button>`,
+    ).join("");
+    stepDotsEl.innerHTML = `${segs}<span class="step-label"></span>`;
+    stepDotsEl.querySelectorAll<HTMLButtonElement>(".step-seg").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const target = parseInt(btn.dataset.seg || "0", 10);
+        if (!Number.isNaN(target) && target !== state.step) {
+          state.step = target;
+          render();
+        }
+      });
+    });
+  }
+
+  stepDotsEl.querySelectorAll<HTMLButtonElement>(".step-seg").forEach((btn, i) => {
+    btn.classList.toggle("is-done", i < state.step);
+    btn.classList.toggle("is-current", i === state.step);
+  });
+  const lbl = stepDotsEl.querySelector<HTMLElement>(".step-label");
+  if (lbl) lbl.textContent = `${state.step + 1}/${totalDots}`;
+
+  if (didStepChange) {
+    stepDotsEl.classList.remove("is-pulsing");
+    void stepDotsEl.offsetWidth;
+    stepDotsEl.classList.add("is-pulsing");
+  }
 }
 
 function render(): void {
@@ -1062,6 +1104,12 @@ function render(): void {
 
   stageBox.classList.toggle("is-editing", state.editMode && !state.gridOpen);
 
+  const sameSlideForStep =
+    prevStepRenderedDeck === deck.id && prevStepRenderedSlide === state.current;
+  const didStepChange = !state.editMode && sameSlideForStep && prevStepValue !== state.step;
+  const justRevealed =
+    !state.editMode && sameSlideForStep && state.step > prevStepValue ? state.step : 0;
+
   if (state.gridOpen) {
     stageBox.hidden = true;
     gridView.hidden = false;
@@ -1089,17 +1137,25 @@ function render(): void {
       }
       state.lastRenderedKey = renderKey;
     }
-    applySteps();
+    applySteps(justRevealed);
   }
+  prevStepRenderedDeck = deck.id;
+  prevStepRenderedSlide = state.current;
+  prevStepValue = state.step;
 
   const total = deck.slides.length;
   // Counter strictly shows "N / M" inside a fixed-width slot so Prev/Next buttons never shift
   counterEl.textContent = `${state.current + 1} / ${total}`;
-  renderStepDots(maxStep);
+  renderStepDots(maxStep, didStepChange);
 
   progressFill.style.width = `${((state.current + 1) / total) * 100}%`;
   btnPrev.disabled = state.current <= 0 && (state.editMode || state.step <= 0);
   btnNext.disabled = state.current >= total - 1 && (state.editMode || state.step >= maxStep);
+  const hasNextStep = !state.editMode && !state.gridOpen && maxStep > 0 && state.step < maxStep;
+  btnNext.classList.toggle("is-step-next", hasNextStep);
+  btnNext.title = hasNextStep
+    ? `Reveal next step (${state.step + 2}/${maxStep + 1}) · Shift+→ skips slide`
+    : "Next slide (→ / Space)";
 
   // Notes button stays permanently mounted; subtle dot indicates whether this slide has notes.
   // When notesOpen is true, notesBar maintains a fixed height across all slides (zero vertical jitter).
@@ -1488,6 +1544,18 @@ window.addEventListener("keydown", (e) => {
   }
 });
 
+stageWrap.addEventListener("pointerdown", (e) => {
+  if (state.editMode) return;
+  const target = e.target as HTMLElement | null;
+  if (!target?.closest("button, a, input, textarea, select")) {
+    try {
+      shellEl.focus({ preventScroll: true });
+    } catch {
+      // ignore
+    }
+  }
+});
+
 if (typeof ResizeObserver !== "undefined") {
   new ResizeObserver(() => {
     fitStage();
@@ -1526,6 +1594,11 @@ async function boot(): Promise<void> {
     await app.connect();
     applyHostContext(app.getHostContext());
     render();
+    try {
+      shellEl.focus({ preventScroll: true });
+    } catch {
+      // ignore
+    }
   } catch (err) {
     state.loading = false;
     const msg = err instanceof Error ? err.message : String(err);

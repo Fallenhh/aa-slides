@@ -832,17 +832,24 @@ export const SLIDE_CANVAS_CSS = `
   animation: sl-enter-fade 70ms linear both;
 }
 
-/* Layer 2: In-slide progressive step reveals */
+/* Layer 2: In-slide progressive step reveals (spring entrance + fleeting accent shimmer) */
 .sl-canvas:not([data-static="1"]) [data-step] {
-  transition: opacity 190ms ease-out, transform 190ms ease-out;
+  transition: opacity 260ms cubic-bezier(0.22, 1, 0.36, 1), transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .sl-canvas:not([data-static="1"]) .sl-step-hidden {
   opacity: 0 !important;
-  transform: translateY(6px);
+  transform: translateY(10px) scale(0.985);
   pointer-events: none;
 }
 .sl-canvas:not([data-static="1"]) svg .sl-step-hidden {
   transform: none;
+}
+@keyframes sl-step-glow {
+  0% { box-shadow: 0 0 0 2px var(--sl-accent), 0 0 18px var(--sl-accent-soft); }
+  100% { box-shadow: 0 0 0 0 transparent, 0 0 0 transparent; }
+}
+.sl-canvas:not([data-static="1"]) .sl-step-fresh {
+  animation: sl-step-glow 680ms ease-out;
 }
 
 /* Layer 3: Restrained ambient SVG data-flow pulse (systems-keynote & whiteboard only) */
@@ -2202,7 +2209,7 @@ export function exportStandaloneHtml(deck: DeckRecord): string {
       --progress: ${accentHex};
     }
 
-    .deck-shell { width: 100%; height: 100%; display: flex; flex-direction: column; }
+    .deck-shell { width: 100%; height: 100%; display: flex; flex-direction: column; outline: none; }
 
     /* ---- Top Bar (matches Antigravity Viewer v0.5) ---- */
     .topbar {
@@ -2440,6 +2447,7 @@ export function exportStandaloneHtml(deck: DeckRecord): string {
     }
     .nav-pill .nav-btn:hover:not(:disabled) { background: var(--hover-bg); }
     .nav-pill .nav-btn:disabled { opacity: 0.34; cursor: default; }
+    .nav-pill .nav-btn.is-step-next:not(:disabled) { color: var(--progress); }
     .nav-pill .nav-btn svg { width: 14px; height: 14px; display: block; }
     .counter {
       width: 52px;
@@ -2455,25 +2463,59 @@ export function exportStandaloneHtml(deck: DeckRecord): string {
       line-height: 24px;
       user-select: none;
     }
+    @keyframes step-pill-pop {
+      0% { transform: scale(1); border-color: var(--progress); box-shadow: 0 0 0 2px color-mix(in srgb, var(--progress) 26%, transparent); }
+      40% { transform: scale(1.045); }
+      100% { transform: scale(1); border-color: var(--bar-border); box-shadow: 0 0 0 0 transparent; }
+    }
     .step-dots {
       display: inline-flex;
       align-items: center;
       gap: 4px;
-      padding: 0 6px;
-      height: 20px;
+      padding: 0 7px;
+      height: 24px;
       border-radius: 99px;
-      background: var(--badge-bg);
+      background: var(--surface-btn);
+      border: 1px solid var(--bar-border);
       flex-shrink: 0;
     }
-    .step-dot {
+    .step-dots.is-pulsing {
+      animation: step-pill-pop 340ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .step-seg {
+      appearance: none;
+      border: 0;
+      padding: 0;
       width: 5px;
       height: 5px;
       border-radius: 99px;
       background: var(--bar-border-strong);
-      transition: background-color 140ms ease, transform 140ms ease;
+      cursor: pointer;
+      transition: width 220ms cubic-bezier(0.22, 1, 0.36, 1), background-color 180ms ease, opacity 180ms ease;
     }
-    .step-dot.is-filled { background: var(--progress); }
-    .step-dot.is-current { transform: scale(1.25); }
+    .step-seg:hover { opacity: 0.9; }
+    .step-seg.is-done {
+      width: 8px;
+      background: var(--progress);
+      opacity: 0.5;
+    }
+    .step-seg.is-current {
+      width: 18px;
+      background: var(--progress);
+      opacity: 1;
+    }
+    .step-label {
+      margin-left: 3px;
+      font-family: "IBM Plex Mono", ui-monospace, monospace;
+      font-size: 10px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      color: var(--progress);
+      user-select: none;
+    }
+    @media (max-width: 640px) {
+      .step-label { display: none; }
+    }
 
     .progress-track {
       width: 100%;
@@ -2522,7 +2564,7 @@ export function exportStandaloneHtml(deck: DeckRecord): string {
   </style>
 </head>
 <body data-shell-tone="${shellTone}">
-  <div class="deck-shell">
+  <div class="deck-shell" id="deck-shell" tabindex="-1">
     <header class="topbar">
       <div class="topbar-left">
         <span class="deck-name" title="${safeTitle}">${safeTitle}</span>
@@ -2656,9 +2698,12 @@ export function exportStandaloneHtml(deck: DeckRecord): string {
         const msg = ev.data || {};
         if (msg && msg.__slidesSync && msg.type === "nav") {
           setPosition(msg.slide, msg.step, false);
+        } else if (msg && msg.__aaKey && typeof msg.key === "string") {
+          handleKey(msg.key, Boolean(msg.shiftKey));
         }
       });
 
+      const deckShell = document.getElementById("deck-shell");
       const stageWrap = document.getElementById("stage-wrap");
       const stageBox = document.getElementById("stage-box");
       const stageScaler = document.getElementById("stage-scaler");
@@ -2699,10 +2744,20 @@ export function exportStandaloneHtml(deck: DeckRecord): string {
         return (m < 10 ? "0" : "") + m + ":" + (s < 10 ? "0" : "") + s;
       }
 
-      function applySteps() {
+      let prevRenderedStep = 0;
+      let prevRenderedSlideForStep = -1;
+
+      function applySteps(justRevealedStep) {
         canvas.querySelectorAll("[data-step]").forEach((el) => {
           const req = parseInt(el.getAttribute("data-step") || "0", 10);
           el.classList.toggle("sl-step-hidden", req > step);
+          if (justRevealedStep > 0 && req === justRevealedStep) {
+            el.classList.remove("sl-step-fresh");
+            void el.offsetWidth;
+            el.classList.add("sl-step-fresh");
+          } else {
+            el.classList.remove("sl-step-fresh");
+          }
         });
       }
 
@@ -2745,39 +2800,78 @@ export function exportStandaloneHtml(deck: DeckRecord): string {
         hudNextScaler.style.transform = "scale(" + (nw / SLIDE_W) + ")";
       }
 
-      function renderStepDots(maxStep) {
+      function renderStepDots(maxStep, didStepChange) {
         if (gridOpen || maxStep <= 0) {
           stepDots.hidden = true;
+          stepDots.dataset.slide = "";
           stepDots.innerHTML = "";
           return;
         }
         stepDots.hidden = false;
         const totalDots = maxStep + 1;
-        stepDots.title = "Step " + (step + 1) + " of " + totalDots + " (→ reveals next, Shift+→ skips slide)";
-        let html = "";
-        for (let i = 0; i < totalDots; i++) {
-          const cls = "step-dot" + (i <= step ? " is-filled" : "") + (i === step ? " is-current" : "");
-          html += '<span class="' + cls + '"></span>';
+        stepDots.title = "Step " + (step + 1) + " of " + totalDots + " (click segment or press →; Shift+→ skips slide)";
+
+        // Reuse DOM nodes on the same slide so the active segment smoothly morphs width (5px -> 18px)!
+        if (stepDots.dataset.slide !== String(current) || stepDots.dataset.total !== String(totalDots)) {
+          stepDots.dataset.slide = String(current);
+          stepDots.dataset.total = String(totalDots);
+          let html = "";
+          for (let i = 0; i < totalDots; i++) {
+            html += '<button type="button" class="step-seg" data-seg="' + i + '" aria-label="Step ' + (i + 1) + ' of ' + totalDots + '"></button>';
+          }
+          html += '<span class="step-label" id="step-label"></span>';
+          stepDots.innerHTML = html;
+          stepDots.querySelectorAll(".step-seg").forEach((btn) => {
+            btn.addEventListener("click", () => {
+              const targetStep = parseInt(btn.dataset.seg || "0", 10);
+              if (!Number.isNaN(targetStep) && targetStep !== step) {
+                setPosition(current, targetStep, true);
+              }
+            });
+          });
         }
-        stepDots.innerHTML = html;
+
+        stepDots.querySelectorAll(".step-seg").forEach((btn, i) => {
+          btn.classList.toggle("is-done", i < step);
+          btn.classList.toggle("is-current", i === step);
+        });
+        const lbl = stepDots.querySelector(".step-label");
+        if (lbl) lbl.textContent = (step + 1) + "/" + totalDots;
+
+        if (didStepChange) {
+          stepDots.classList.remove("is-pulsing");
+          void stepDots.offsetWidth;
+          stepDots.classList.add("is-pulsing");
+        }
       }
 
       function renderSlide(shouldBroadcast) {
         const item = slides[current] || { html: "", notes: "", maxStep: 0 };
+        const sameSlide = prevRenderedSlideForStep === current;
+        const didStepChange = sameSlide && prevRenderedStep !== step;
+        const justRevealed = sameSlide && step > prevRenderedStep ? step : 0;
+
         if (lastRenderedSlide !== current) {
           canvas.innerHTML = item.html;
           lastRenderedSlide = current;
         }
-        applySteps();
+        applySteps(justRevealed);
+        prevRenderedSlideForStep = current;
+        prevRenderedStep = step;
 
         const maxStep = item.maxStep || 0;
         // Strict fixed-width "N / M" counter so Prev/Next buttons never shift horizontally
         counter.textContent = (current + 1) + " / " + Math.max(1, slides.length);
-        renderStepDots(maxStep);
+        renderStepDots(maxStep, didStepChange);
 
         progressFill.style.width = (slides.length ? ((current + 1) / slides.length) * 100 : 0) + "%";
         btnPrev.disabled = current <= 0 && step <= 0;
         btnNext.disabled = current >= slides.length - 1 && step >= maxStep;
+        const hasNextStep = !gridOpen && maxStep > 0 && step < maxStep;
+        btnNext.classList.toggle("is-step-next", hasNextStep);
+        btnNext.title = hasNextStep
+          ? "Reveal next step (" + (step + 2) + "/" + (maxStep + 1) + ") · Shift+→ skips slide"
+          : "Next slide (→ / Space)";
 
         const hasNotes = Boolean(item.notes && item.notes.trim());
         notesDot.hidden = !hasNotes;
@@ -3008,35 +3102,60 @@ export function exportStandaloneHtml(deck: DeckRecord): string {
         } catch (_) {}
       });
 
-      window.addEventListener("keydown", (e) => {
-        if (e.key === "ArrowRight" || e.key === " " || e.key === "PageDown") {
-          e.preventDefault();
+      function handleKey(key, shiftKey) {
+        if (key === "ArrowRight" || key === " " || key === "PageDown") {
           if (gridOpen) { gridOpen = false; gridView.hidden = true; }
-          advance(1, e.shiftKey);
-        } else if (e.key === "ArrowLeft" || e.key === "PageUp") {
-          e.preventDefault();
+          advance(1, shiftKey);
+          return true;
+        } else if (key === "ArrowLeft" || key === "PageUp") {
           if (gridOpen) { gridOpen = false; gridView.hidden = true; }
-          advance(-1, e.shiftKey);
-        } else if (e.key === "Home") {
+          advance(-1, shiftKey);
+          return true;
+        } else if (key === "Home") {
           setPosition(0, 0, true);
-        } else if (e.key === "End") {
+          return true;
+        } else if (key === "End") {
           setPosition(Math.max(0, slides.length - 1), 0, true);
-        } else if (e.key === "g" || e.key === "G") {
+          return true;
+        } else if (key === "g" || key === "G") {
           gridOpen = !gridOpen;
           gridView.hidden = !gridOpen;
           if (gridOpen) renderGrid();
           renderSlide(false);
-        } else if (e.key === "Escape" && gridOpen) {
+          return true;
+        } else if (key === "Escape" && gridOpen) {
           gridOpen = false;
           gridView.hidden = true;
           renderSlide(false);
-        } else if (e.key === "n" || e.key === "N") {
+          return true;
+        } else if (key === "n" || key === "N") {
           notesOpen = !notesOpen;
           renderSlide(false);
-        } else if (e.key === "p" || e.key === "P") {
+          return true;
+        } else if (key === "p" || key === "P") {
           openPresenterView();
-        } else if (e.key === "f" || e.key === "F") {
+          return true;
+        } else if (key === "f" || key === "F") {
           btnFs.click();
+          return true;
+        }
+        return false;
+      }
+
+      window.addEventListener("keydown", (e) => {
+        if (handleKey(e.key, e.shiftKey)) {
+          e.preventDefault();
+        }
+      });
+
+      function focusDeck() {
+        try { window.focus(); } catch (_) {}
+        try { deckShell?.focus({ preventScroll: true }); } catch (_) {}
+      }
+
+      stageWrap.addEventListener("pointerdown", (e) => {
+        if (!e.target.closest("button, a, input, textarea, select")) {
+          focusDeck();
         }
       });
 
@@ -3050,6 +3169,7 @@ export function exportStandaloneHtml(deck: DeckRecord): string {
       }
 
       renderSlide(false);
+      requestAnimationFrame(focusDeck);
     })();
   </script>
 </body>

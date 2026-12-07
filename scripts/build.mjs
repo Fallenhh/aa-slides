@@ -77,6 +77,7 @@ const viewerHtml = `<!doctype html>
       width: 100%;
       background: var(--color-background-primary, #f7f7f5);
       color: var(--color-text-primary, #1f1f1f);
+      outline: none;
     }
     .app-shell.is-full-viewport {
       height: 100vh;
@@ -750,6 +751,9 @@ const viewerHtml = `<!doctype html>
       opacity: 0.35;
       cursor: default;
     }
+    .nav-pill .nav-btn.is-step-next:not(:disabled) {
+      color: var(--color-ring-info, #0155bf);
+    }
     .nav-pill .nav-btn svg {
       width: 14px;
       height: 14px;
@@ -770,28 +774,58 @@ const viewerHtml = `<!doctype html>
       user-select: none;
     }
 
+    @keyframes step-pill-pop {
+      0% { transform: scale(1); border-color: var(--color-ring-info, #0155bf); box-shadow: 0 0 0 2px var(--color-background-info, rgba(1, 85, 191, 0.22)); }
+      40% { transform: scale(1.045); }
+      100% { transform: scale(1); border-color: var(--color-border-primary, rgba(128, 128, 128, 0.25)); box-shadow: 0 0 0 0 transparent; }
+    }
     .step-dots {
       display: inline-flex;
       align-items: center;
       gap: 4px;
-      padding: 0 6px;
-      height: 20px;
+      padding: 0 7px;
+      height: 24px;
       border-radius: 99px;
-      background: var(--color-background-tertiary, rgba(128, 128, 128, 0.12));
+      background: var(--color-background-primary, #ffffff);
+      border: 1px solid var(--color-border-primary, rgba(128, 128, 128, 0.25));
       flex-shrink: 0;
     }
-    .step-dot {
+    .step-dots.is-pulsing {
+      animation: step-pill-pop 340ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .step-seg {
+      appearance: none;
+      border: 0;
+      padding: 0;
       width: 5px;
       height: 5px;
       border-radius: 99px;
-      background: var(--color-border-secondary, rgba(128, 128, 128, 0.4));
-      transition: background-color 140ms ease, transform 140ms ease;
+      background: var(--color-border-secondary, rgba(128, 128, 128, 0.42));
+      cursor: pointer;
+      transition: width 220ms cubic-bezier(0.22, 1, 0.36, 1), background-color 180ms ease, opacity 180ms ease;
     }
-    .step-dot.is-filled {
+    .step-seg:hover { opacity: 0.9; }
+    .step-seg.is-done {
+      width: 8px;
       background: var(--color-ring-info, #0155bf);
+      opacity: 0.52;
     }
-    .step-dot.is-current {
-      transform: scale(1.25);
+    .step-seg.is-current {
+      width: 18px;
+      background: var(--color-ring-info, #0155bf);
+      opacity: 1;
+    }
+    .step-label {
+      margin-left: 3px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 10px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      color: var(--color-ring-info, #0155bf);
+      user-select: none;
+    }
+    @media (max-width: 640px) {
+      .step-label { display: none; }
     }
 
     .progress-track {
@@ -846,7 +880,7 @@ const viewerHtml = `<!doctype html>
   </style>
 </head>
 <body>
-  <div class="app-shell" id="app-shell">
+  <div class="app-shell" id="app-shell" tabindex="-1">
     <header class="topbar">
       <div class="topbar-left">
         <select class="deck-select" id="deck-select" aria-label="Select slide deck" hidden></select>
@@ -949,5 +983,5 @@ await fs.writeFile(path.join(distDir, "viewer.html"), viewerHtml, "utf-8");
 const serverStat = await fs.stat(path.join(distDir, "server.mjs"));
 const viewerStat = await fs.stat(path.join(distDir, "viewer.html"));
 console.log(
-  `Built aa-slides v0.5.6: server.mjs (${(serverStat.size / 1024).toFixed(1)} KB), viewer.html (${(viewerStat.size / 1024).toFixed(1)} KB)`,
+  `Built aa-slides v0.5.7: server.mjs (${(serverStat.size / 1024).toFixed(1)} KB), viewer.html (${(viewerStat.size / 1024).toFixed(1)} KB)`,
 );
