@@ -2161,20 +2161,22 @@ export function exportStandaloneHtml(deck: DeckRecord): string {
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>${safeTitle}</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&family=Noto+Serif+SC:wght@400;500;600&display=swap">
   <style>
-    * { box-sizing: border-box; }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     [hidden] { display: none !important; }
     html, body {
       margin: 0;
       padding: 0;
       width: 100%;
       height: 100%;
+      height: 100dvh;
       overflow: hidden;
+      overscroll-behavior: none;
       font-family: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
       font-size: 12.5px;
       line-height: 1.4;
@@ -2314,6 +2316,7 @@ export function exportStandaloneHtml(deck: DeckRecord): string {
       padding: 16px 20px;
       position: relative;
       overflow: hidden;
+      touch-action: pan-y pinch-zoom;
     }
     body[data-embed="1"] .stage-wrap { padding: 10px; }
 
@@ -2322,6 +2325,11 @@ export function exportStandaloneHtml(deck: DeckRecord): string {
       border-radius: 8px;
       overflow: hidden;
       box-shadow: 0 12px 36px rgba(0, 0, 0, 0.24), 0 0 0 1px var(--bar-border);
+      transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+      will-change: transform;
+    }
+    .stage-box.is-swiping {
+      transition: none;
     }
     .stage-scaler { transform-origin: top left; }
 
@@ -2550,14 +2558,50 @@ export function exportStandaloneHtml(deck: DeckRecord): string {
       min-width: 0;
     }
 
+    .hint-touch { display: none; }
+
+    @media (pointer: coarse) {
+      .hint-desktop { display: none; }
+      .hint-touch { display: inline; }
+      .ctrl-btn, .nav-pill .nav-btn { touch-action: manipulation; }
+      .topbar { height: 44px; padding: 0 10px; }
+      .bottombar {
+        height: calc(46px + env(safe-area-inset-bottom, 0px));
+        padding: 0 10px env(safe-area-inset-bottom, 0px);
+      }
+      .ctrl-btn { height: 30px; }
+      .ctrl-btn--icon { width: 32px; }
+      .btn-group .ctrl-btn { height: 28px; }
+      .nav-pill { height: 30px; }
+      .nav-pill .nav-btn { width: 34px; height: 28px; }
+      .counter { line-height: 28px; }
+      .step-dots { height: 28px; padding: 0 8px; }
+      .stage-wrap { cursor: pointer; }
+    }
+
+    @media (max-width: 720px) {
+      .main-area { flex-direction: column; }
+      .presenter-hud {
+        width: 100%;
+        height: 42%;
+        border-left: 0;
+        border-top: 1px solid var(--bar-border);
+      }
+    }
     @media (max-width: 600px) {
       .philosophy-badge { display: none; }
     }
     @media (max-width: 560px) {
+      .stage-wrap { padding: 6px; }
+      .grid-view {
+        padding: 10px;
+        grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+        gap: 10px;
+      }
       .bottombar { grid-template-columns: auto minmax(0, 1fr); }
       .progress-track { display: none; }
       #btn-present-label { display: none; }
-      #btn-present { width: 28px; padding: 0; }
+      #btn-present { width: 30px; padding: 0; }
     }
 
     ${SLIDE_CANVAS_CSS}
@@ -2645,7 +2689,10 @@ export function exportStandaloneHtml(deck: DeckRecord): string {
           <div class="progress-fill" id="progress-fill"></div>
         </div>
       </div>
-      <div class="status-hint">←/→ · G grid · P present</div>
+      <div class="status-hint">
+        <span class="hint-desktop">←/→ · G grid · P present</span>
+        <span class="hint-touch">Tap next · Swipe → prev</span>
+      </div>
     </footer>
   </div>
 
@@ -2762,8 +2809,9 @@ export function exportStandaloneHtml(deck: DeckRecord): string {
       }
 
       function fitStage() {
-        const padX = document.body.dataset.embed === "1" ? 20 : 40;
-        const padY = document.body.dataset.embed === "1" ? 20 : 36;
+        const isCompact = stageWrap.clientWidth < 560 || stageWrap.clientHeight < 420;
+        const padX = document.body.dataset.embed === "1" ? 16 : isCompact ? 12 : 40;
+        const padY = document.body.dataset.embed === "1" ? 16 : isCompact ? 12 : 36;
         const availW = Math.max(240, stageWrap.clientWidth - padX);
         const availH = Math.max(135, stageWrap.clientHeight - padY);
         const scale = Math.min(availW / SLIDE_W, availH / SLIDE_H);
@@ -3158,6 +3206,92 @@ export function exportStandaloneHtml(deck: DeckRecord): string {
           focusDeck();
         }
       });
+
+      // Mobile touch gestures: tap page -> next step/slide; swipe right -> previous; swipe left -> next
+      let touchActive = false;
+      let touchStartX = 0;
+      let touchStartY = 0;
+      let touchStartTime = 0;
+      let touchHorizontal = false;
+      let touchMoved = false;
+
+      stageWrap.addEventListener("touchstart", (e) => {
+        if (gridOpen || e.touches.length !== 1) {
+          touchActive = false;
+          return;
+        }
+        if (e.target && e.target.closest("button, a, input, textarea, select")) {
+          touchActive = false;
+          return;
+        }
+        const t = e.touches[0];
+        touchActive = true;
+        touchStartX = t.clientX;
+        touchStartY = t.clientY;
+        touchStartTime = Date.now();
+        touchHorizontal = false;
+        touchMoved = false;
+      }, { passive: true });
+
+      stageWrap.addEventListener("touchmove", (e) => {
+        if (!touchActive || e.touches.length !== 1) {
+          if (touchActive) {
+            touchActive = false;
+            stageBox.classList.remove("is-swiping");
+            stageBox.style.transform = "";
+          }
+          return;
+        }
+        const t = e.touches[0];
+        const dx = t.clientX - touchStartX;
+        const dy = t.clientY - touchStartY;
+        if (Math.hypot(dx, dy) > 10) touchMoved = true;
+
+        if (!touchHorizontal && Math.abs(dx) > 14 && Math.abs(dx) > Math.abs(dy) * 1.25) {
+          touchHorizontal = true;
+          stageBox.classList.add("is-swiping");
+        }
+        if (touchHorizontal) {
+          const clamped = Math.max(-140, Math.min(140, dx));
+          stageBox.style.transform = "translateX(" + Math.round(clamped * 0.24) + "px)";
+        }
+      }, { passive: true });
+
+      stageWrap.addEventListener("touchend", (e) => {
+        if (!touchActive) return;
+        touchActive = false;
+        stageBox.classList.remove("is-swiping");
+        stageBox.style.transform = "";
+
+        const t = e.changedTouches && e.changedTouches[0];
+        if (!t) return;
+        const dx = t.clientX - touchStartX;
+        const dy = t.clientY - touchStartY;
+        const dt = Date.now() - touchStartTime;
+
+        // Horizontal swipe: swipe right (dx > 0) = go back; swipe left (dx < 0) = go forward
+        if (Math.abs(dx) >= 44 && Math.abs(dx) > Math.abs(dy) * 1.35) {
+          if (dx > 0) {
+            advance(-1, false);
+          } else {
+            advance(1, false);
+          }
+          return;
+        }
+
+        // Clean short tap directly on the slide canvas -> advance forward
+        const hasSelection = Boolean(window.getSelection && window.getSelection().toString().trim());
+        if (!touchMoved && Math.hypot(dx, dy) < 12 && dt < 360 && !hasSelection) {
+          e.preventDefault();
+          advance(1, false);
+        }
+      }, { passive: false });
+
+      stageWrap.addEventListener("touchcancel", () => {
+        touchActive = false;
+        stageBox.classList.remove("is-swiping");
+        stageBox.style.transform = "";
+      }, { passive: true });
 
       if (typeof ResizeObserver !== "undefined") {
         new ResizeObserver(() => {

@@ -59,8 +59,9 @@ npm run build
 
 Antigravity discovers `~/.gemini/config/plugins/aa-slides/` automatically — no manual registration or restart required.
 
-### Keyboard Shortcuts
+### Keyboard & Mobile Touch Controls
 - `←` / `→` / `Space`: Step through in-slide reveals and slides (`Shift + ←/→` jumps whole slides)
+- **Mobile Tap & Swipe** (in standalone / published HTML): Tap the slide to advance forward, **swipe right** to go back, **swipe left** to go forward; responsive `100dvh` layout with safe-area padding and 2-column portrait Grid
 - `E`: Toggle inline Edit mode (click any text slot or Speaker Notes; `Esc` exits)
 - `⌘Z` / `Ctrl+Z` & `⌘⇧Z` / `Ctrl+Y`: Undo / Redo inline edits and Grid mutations
 - `G`: Thumbnail grid overview (drag cards to reorder, or use `←` `→` `⧉` `×`)

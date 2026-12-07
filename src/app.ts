@@ -100,7 +100,7 @@ const state: AppState = {
   hostContext: undefined,
 };
 
-const app = new App({ name: "aa-slides", version: "0.5.7" }, {});
+const app = new App({ name: "aa-slides", version: "0.5.8" }, {});
 
 // DOM elements
 const shellEl = document.getElementById("app-shell") as HTMLElement;
