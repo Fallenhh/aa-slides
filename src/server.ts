@@ -548,7 +548,15 @@ registerAppTool(
         };
         for (const key of args.clearFields || []) {
           if (key !== "id" && key !== "layout" && key !== "title") {
-            delete merged[key];
+            // Preserve explicit suppression of deck-level author/subtitle fallbacks on cover/closing
+            if (
+              (merged.layout === "cover" || merged.layout === "closing") &&
+              (key === "author" || key === "date" || key === "subtitle")
+            ) {
+              merged[key] = "";
+            } else {
+              delete merged[key];
+            }
           }
         }
         deck.slides[idx] = merged as unknown as Slide;

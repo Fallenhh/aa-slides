@@ -204,10 +204,17 @@ function renderSlideBody(slide: Slide, index: number, deck: DeckRecord): string 
         ? `<div class="sl-eyebrow sl-eyebrow--cover" data-field="eyebrow">${escapeHtml(slide.eyebrow)}</div>`
         : "";
       const subField = slide.subtitle ? "subtitle" : slide.lead ? "lead" : "subtitle";
-      const subtitle = slide.subtitle || slide.lead || deck.subtitle;
-      const author = slide.author || deck.author;
-      const date = slide.date || deck.createdAt.slice(0, 10);
-      const metaParts = [author, date].filter(Boolean);
+      const subtitle =
+        slide.subtitle !== undefined
+          ? slide.subtitle.trim()
+          : slide.lead !== undefined
+            ? slide.lead.trim()
+            : deck.subtitle;
+      const author = slide.author !== undefined ? slide.author.trim() : deck.author;
+      const date = slide.date !== undefined ? slide.date.trim() : undefined;
+      const metaItems: Array<{ field: string; text: string }> = [];
+      if (author) metaItems.push({ field: "author", text: author });
+      if (date) metaItems.push({ field: "date", text: date });
       const svg = resolveSlideVisualSvg(slide, phil, 420, 310);
       return `
         <div class="sl-cover ${svg ? "sl-cover--with-visual" : ""}">
@@ -218,9 +225,9 @@ function renderSlideBody(slide: Slide, index: number, deck: DeckRecord): string 
           </div>
           ${svg ? `<div class="sl-cover-visual">${svg}</div>` : ""}
           ${
-            metaParts.length
-              ? `<div class="sl-cover-meta">${metaParts
-                  .map((p) => `<span>${escapeHtml(p!)}</span>`)
+            metaItems.length
+              ? `<div class="sl-cover-meta">${metaItems
+                  .map((p) => `<span data-field="${p.field}">${escapeHtml(p.text)}</span>`)
                   .join('<span class="sl-meta-sep">·</span>')}</div>`
               : ""
           }
@@ -234,16 +241,20 @@ function renderSlideBody(slide: Slide, index: number, deck: DeckRecord): string 
         : "";
       const subField = slide.subtitle ? "subtitle" : slide.lead ? "lead" : "takeaway";
       const sub = slide.subtitle || slide.lead || slide.takeaway;
-      const metaParts = [slide.author || deck.author, slide.date].filter(Boolean);
+      const author = slide.author !== undefined ? slide.author.trim() : deck.author;
+      const date = slide.date !== undefined ? slide.date.trim() : undefined;
+      const metaItems: Array<{ field: string; text: string }> = [];
+      if (author) metaItems.push({ field: "author", text: author });
+      if (date) metaItems.push({ field: "date", text: date });
       return `
         <div class="sl-closing">
           ${eyebrow}
           <h1 class="sl-closing-title" data-field="title">${renderInline(slide.title)}</h1>
           ${sub ? `<p class="sl-closing-sub" data-field="${subField}">${renderInline(sub)}</p>` : ""}
           ${
-            metaParts.length
-              ? `<div class="sl-cover-meta">${metaParts
-                  .map((p) => `<span>${escapeHtml(p!)}</span>`)
+            metaItems.length
+              ? `<div class="sl-cover-meta">${metaItems
+                  .map((p) => `<span data-field="${p.field}">${escapeHtml(p.text)}</span>`)
                   .join('<span class="sl-meta-sep">·</span>')}</div>`
               : ""
           }
