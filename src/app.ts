@@ -100,7 +100,7 @@ const state: AppState = {
   hostContext: undefined,
 };
 
-const app = new App({ name: "aa-slides", version: "0.5.4" }, {});
+const app = new App({ name: "aa-slides", version: "0.5.5" }, {});
 
 // DOM elements
 const shellEl = document.getElementById("app-shell") as HTMLElement;
@@ -831,23 +831,25 @@ function renderShareControls(deck: DeckRecord | null, hasDeck: boolean): void {
     }
     const cleanDraft = sanitizeUserSlug(state.slugDraft);
     const sameSlug = Boolean(existingRemote?.slug && cleanDraft === existingRemote.slug);
+    const isActiveUnlisted = sameSlug && existingRemote?.visibility !== "published";
+    const isActivePublished = sameSlug && existingRemote?.visibility === "published";
 
-    const uploadTitle =
-      sameSlug && existingRemote?.visibility === "published"
+    const uploadTitle = isActiveUnlisted
+      ? "✓ Unlisted"
+      : isActivePublished
         ? "Unlist"
-        : sameSlug
-          ? "Update"
-          : "Upload";
-    const uploadSub =
-      sameSlug && existingRemote?.visibility === "published"
+        : "Upload";
+    const uploadSub = isActiveUnlisted
+      ? "Active · click to sync"
+      : isActivePublished
         ? "Hide from gallery"
         : "Unlisted link";
 
-    const publishTitle = sameSlug && existingRemote?.visibility === "published" ? "Update" : "Publish";
-    const publishSub =
-      sameSlug && existingRemote?.visibility === "published"
-        ? "Sync in gallery"
-        : "Show in gallery";
+    const publishTitle = isActivePublished ? "✓ Published" : "Publish";
+    const publishSub = isActivePublished ? "Active · click to sync" : "Show in gallery";
+
+    const uploadCls = isActiveUnlisted ? " menu-card-btn--active-unlisted" : "";
+    const publishCls = isActivePublished ? " menu-card-btn--active-published" : "";
 
     let remoteItems = `
       <div class="menu-section">${escapeHtml(remotePub.shortLabel)}</div>
@@ -856,11 +858,11 @@ function renderShareControls(deck: DeckRecord | null, hasDeck: boolean): void {
         <input type="text" class="menu-slug-input" id="share-slug-input" value="${escapeHtml(state.slugDraft)}" placeholder="readable-slug" spellcheck="false" autocomplete="off" />
       </div>
       <div class="menu-action-pair">
-        <button type="button" class="menu-card-btn" data-remote-vis="unlisted" data-pub-id="${escapeHtml(remotePub.id)}" data-pub-label="${escapeHtml(remotePub.shortLabel)}" title="Upload as unlisted link (hidden from gallery)">
+        <button type="button" class="menu-card-btn${uploadCls}" id="btn-remote-upload" data-remote-vis="unlisted" data-pub-id="${escapeHtml(remotePub.id)}" data-pub-label="${escapeHtml(remotePub.shortLabel)}" title="Upload as unlisted link (hidden from gallery)">
           <span class="menu-card-title" id="btn-upload-title">${escapeHtml(uploadTitle)}</span>
           <span class="menu-card-sub" id="btn-upload-sub">${escapeHtml(uploadSub)}</span>
         </button>
-        <button type="button" class="menu-card-btn menu-card-btn--primary" data-remote-vis="published" data-pub-id="${escapeHtml(remotePub.id)}" data-pub-label="${escapeHtml(remotePub.shortLabel)}" title="Publish publicly to the gallery">
+        <button type="button" class="menu-card-btn${publishCls}" id="btn-remote-publish" data-remote-vis="published" data-pub-id="${escapeHtml(remotePub.id)}" data-pub-label="${escapeHtml(remotePub.shortLabel)}" title="Publish publicly to the gallery">
           <span class="menu-card-title" id="btn-publish-title">${escapeHtml(publishTitle)}</span>
           <span class="menu-card-sub" id="btn-publish-sub">${escapeHtml(publishSub)}</span>
         </button>
@@ -913,17 +915,27 @@ function renderShareControls(deck: DeckRecord | null, hasDeck: boolean): void {
       state.slugEditedByUser = true;
       const clean = sanitizeUserSlug(slugInput.value);
       const isSame = Boolean(existingRemote?.slug && clean === existingRemote.slug);
+      const actUnlisted = isSame && existingRemote?.visibility !== "published";
+      const actPublished = isSame && existingRemote?.visibility === "published";
+      const upBtn = shareMenu.querySelector("#btn-remote-upload");
+      const pubBtn = shareMenu.querySelector("#btn-remote-publish");
       const upT = shareMenu.querySelector("#btn-upload-title");
       const upS = shareMenu.querySelector("#btn-upload-sub");
       const pubT = shareMenu.querySelector("#btn-publish-title");
       const pubS = shareMenu.querySelector("#btn-publish-sub");
+      upBtn?.classList.toggle("menu-card-btn--active-unlisted", actUnlisted);
+      pubBtn?.classList.toggle("menu-card-btn--active-published", actPublished);
       if (upT && upS) {
-        upT.textContent = isSame && existingRemote?.visibility === "published" ? "Unlist" : isSame ? "Update" : "Upload";
-        upS.textContent = isSame && existingRemote?.visibility === "published" ? "Hide from gallery" : "Unlisted link";
+        upT.textContent = actUnlisted ? "✓ Unlisted" : actPublished ? "Unlist" : "Upload";
+        upS.textContent = actUnlisted
+          ? "Active · click to sync"
+          : actPublished
+            ? "Hide from gallery"
+            : "Unlisted link";
       }
       if (pubT && pubS) {
-        pubT.textContent = isSame && existingRemote?.visibility === "published" ? "Update" : "Publish";
-        pubS.textContent = isSame && existingRemote?.visibility === "published" ? "Sync in gallery" : "Show in gallery";
+        pubT.textContent = actPublished ? "✓ Published" : "Publish";
+        pubS.textContent = actPublished ? "Active · click to sync" : "Show in gallery";
       }
     });
   }

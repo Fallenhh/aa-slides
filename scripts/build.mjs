@@ -364,21 +364,30 @@ const viewerHtml = `<!doctype html>
       background: var(--color-background-tertiary, rgba(128, 128, 128, 0.16));
       border-color: var(--color-border-secondary, rgba(128, 128, 128, 0.4));
     }
-    .menu-card-btn--primary {
-      background: var(--color-background-info, rgba(1, 85, 191, 0.12));
-      border-color: var(--color-border-info, rgba(1, 85, 191, 0.4));
+    .menu-card-btn--active-unlisted {
+      background: var(--color-background-warning, rgba(180, 83, 9, 0.14));
+      border-color: var(--color-border-warning, rgba(180, 83, 9, 0.45));
     }
-    .menu-card-btn--primary:hover {
-      background: var(--color-background-info, rgba(1, 85, 191, 0.2));
-      border-color: var(--color-ring-info, #0155bf);
+    .menu-card-btn--active-unlisted:hover {
+      background: var(--color-background-warning, rgba(180, 83, 9, 0.2));
+    }
+    .menu-card-btn--active-unlisted .menu-card-title {
+      color: var(--color-text-warning, #b45309);
+    }
+    .menu-card-btn--active-published {
+      background: var(--color-background-success, rgba(45, 106, 79, 0.14));
+      border-color: var(--color-border-success, rgba(45, 106, 79, 0.45));
+    }
+    .menu-card-btn--active-published:hover {
+      background: var(--color-background-success, rgba(45, 106, 79, 0.2));
+    }
+    .menu-card-btn--active-published .menu-card-title {
+      color: var(--color-text-success, #2d6a4f);
     }
     .menu-card-title {
       font-size: 11.5px;
       font-weight: 600;
       color: var(--color-text-primary, #1f1f1f);
-    }
-    .menu-card-btn--primary .menu-card-title {
-      color: var(--color-text-info, #0155bf);
     }
     .menu-card-sub {
       font-size: 10px;
@@ -687,13 +696,13 @@ const viewerHtml = `<!doctype html>
       outline-offset: -1px;
     }
 
-    /* ---- Bottom Bar (Strict Fixed Nav Coordinates) ---- */
+    /* ---- Bottom Bar (Symmetrical 3-Col Grid: 0px Nav & Progress Drift) ---- */
     .bottombar {
       height: 40px;
       padding: 0 10px;
-      display: flex;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(88px, 168px) minmax(0, 1fr);
       align-items: center;
-      justify-content: space-between;
       gap: 10px;
       background: var(--color-background-secondary, #efeee9);
       border-top: 1px solid var(--color-border-primary, rgba(128, 128, 128, 0.22));
@@ -704,7 +713,8 @@ const viewerHtml = `<!doctype html>
       display: flex;
       align-items: center;
       gap: 8px;
-      flex-shrink: 0;
+      justify-self: start;
+      min-width: 0;
     }
 
     .nav-pill {
@@ -783,9 +793,8 @@ const viewerHtml = `<!doctype html>
     }
 
     .progress-track {
-      flex: 1 1 80px;
-      max-width: 200px;
-      min-width: 48px;
+      width: 100%;
+      justify-self: center;
       height: 18px;
       display: flex;
       align-items: center;
@@ -811,7 +820,8 @@ const viewerHtml = `<!doctype html>
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
-      flex: 0 1 210px;
+      justify-self: end;
+      max-width: 100%;
       min-width: 0;
       text-align: right;
     }
@@ -821,9 +831,9 @@ const viewerHtml = `<!doctype html>
     @media (max-width: 600px) {
       .philosophy-badge { display: none; }
     }
-    @media (max-width: 520px) {
+    @media (max-width: 560px) {
+      .bottombar { grid-template-columns: auto minmax(0, 1fr); }
       .progress-track { display: none; }
-      .status-text { flex-basis: 150px; }
     }
     @media (max-width: 440px) {
       #btn-edit-label { display: none; }
@@ -937,5 +947,5 @@ await fs.writeFile(path.join(distDir, "viewer.html"), viewerHtml, "utf-8");
 const serverStat = await fs.stat(path.join(distDir, "server.mjs"));
 const viewerStat = await fs.stat(path.join(distDir, "viewer.html"));
 console.log(
-  `Built aa-slides v0.5.4: server.mjs (${(serverStat.size / 1024).toFixed(1)} KB), viewer.html (${(viewerStat.size / 1024).toFixed(1)} KB)`,
+  `Built aa-slides v0.5.5: server.mjs (${(serverStat.size / 1024).toFixed(1)} KB), viewer.html (${(viewerStat.size / 1024).toFixed(1)} KB)`,
 );

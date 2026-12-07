@@ -1,6 +1,6 @@
 {
   "name": "aa-slides",
-  "version": "0.5.4",
+  "version": "0.5.5",
   "private": true,
   "type": "module",
   "description": "Antigravity MCP App plugin for philosophy-driven 16:9 slide decks with pluggable export and publish adapters.",

@@ -2398,19 +2398,19 @@ export function exportStandaloneHtml(deck: DeckRecord): string {
     }
     .notes-bar.is-empty { opacity: 0.65; font-style: italic; }
 
-    /* ---- Bottom Bar (Unified Fixed Nav Geometry — 0px Drift) ---- */
+    /* ---- Bottom Bar (Symmetrical 3-Col Grid: 0px Nav & Progress Drift) ---- */
     .bottombar {
       height: 40px;
       padding: 0 12px;
-      display: flex;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(100px, 220px) minmax(0, 1fr);
       align-items: center;
-      justify-content: space-between;
       gap: 10px;
       background: var(--bar-bg);
       border-top: 1px solid var(--bar-border);
       flex-shrink: 0;
     }
-    .nav-cluster { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+    .nav-cluster { display: flex; align-items: center; gap: 8px; justify-self: start; min-width: 0; }
     .nav-pill {
       display: inline-flex;
       align-items: center;
@@ -2473,9 +2473,8 @@ export function exportStandaloneHtml(deck: DeckRecord): string {
     .step-dot.is-current { transform: scale(1.25); }
 
     .progress-track {
-      flex: 1 1 80px;
-      max-width: 260px;
-      min-width: 48px;
+      width: 100%;
+      justify-self: center;
       height: 18px;
       display: flex;
       align-items: center;
@@ -2501,13 +2500,16 @@ export function exportStandaloneHtml(deck: DeckRecord): string {
       overflow: hidden;
       text-overflow: ellipsis;
       text-align: right;
-      flex-shrink: 0;
+      justify-self: end;
+      max-width: 100%;
+      min-width: 0;
     }
 
     @media (max-width: 600px) {
       .philosophy-badge { display: none; }
     }
-    @media (max-width: 520px) {
+    @media (max-width: 560px) {
+      .bottombar { grid-template-columns: auto minmax(0, 1fr); }
       .progress-track { display: none; }
       #btn-present-label { display: none; }
       #btn-present { width: 28px; padding: 0; }
