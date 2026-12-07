@@ -26,23 +26,23 @@ A slide theme is not a runtime CSS color swap — it is a complete **communicati
 
 ---
 
-## Highlights (v0.5)
+## Highlights (v0.5.3)
 
-- **Audience Knowledge Frontier Calibration**: Before authoring a new deck from source material, the `aa-slides` skill extracts a shallow-to-deep concept ladder from the material and interactively probes where the audience's background stops (e.g., General / AI-Curious → Broad Tech → AI Infra → Domain Specialist), skipping below-frontier basics, adding a crisp bridge slide at the frontier, and tuning technical depth & philosophy accordingly.
-- **Interactive Direct Editing & Undo/Redo**: Toggle **`Edit`** (`E`) in the Antigravity viewer for inline `contenteditable` text editing across all 17 layouts (raw Markdown on focus, formatted HTML on blur, eager persistence) plus a fixed-height editable Speaker Notes drawer, Grid drag-and-drop slide reordering / duplicate / delete, fixed-geometry `[‹] N / M [›]` navigation with separate step dots, unified **`Share ▾`** menu, and in-session Undo/Redo (`⌘Z` / `⌘⇧Z`). Locked philosophy stays intact — no freeform layout breaking.
+- **Audience Knowledge Frontier Calibration**: Before authoring a new deck from source material, the `aa-slides` skill extracts a shallow-to-deep concept ladder from the material and interactively probes via the host's choice UI (`ask_question`) where the audience's background stops (e.g., General / AI-Curious → Broad Tech → AI Infra → Domain Specialist), skipping below-frontier basics, adding a crisp bridge slide at the frontier, and tuning technical depth & philosophy accordingly.
+- **Interactive Direct Editing & Unified Player UX**: Toggle **`Edit`** (`E`) in the Antigravity viewer for inline `contenteditable` text editing across all 17 layouts (raw Markdown on focus, formatted HTML on blur, eager persistence) plus a fixed-height editable Speaker Notes drawer, Grid drag-and-drop slide reordering / duplicate / delete, unified **`Share ▾`** menu, and in-session Undo/Redo (`⌘Z` / `⌘⇧Z`). Both the Antigravity viewer and exported standalone HTML share the exact same `0px`-drift `[‹] N / M [›]` navigation capsule, independent step progress dots (`● ○ ○`), clickable progress scrubber, and segmented SVG toolbar.
 - **Ask AI + Surgical `patch_slide`**: Click **`Ask AI`** in the viewer to attach the exact JSON, `deckId`, and locked `philosophy` of the current slide to your next chat message (via MCP App `updateModelContext`). Antigravity then calls `patch_slide` (`update` / `insert` / `delete` / `duplicate` / `move`) to revise that slide without regenerating the entire deck.
 - **Round-Trip `import_deck`**: Reverse-import any exported standalone `.html` / `.json` deck or hosted `https://...` slide URL (automatically following `<iframe id="sandbox-frame">` wrappers), preserving its locked philosophy and auto-linking matching remote slugs for in-place `Sync`.
 - **3-Layer Philosophy-Native Motion**: Philosophy-locked slide transitions + in-slide progressive `step` builds (`tiles`, `columns`, `metrics`, `milestones`, `stepBullets`, SVG `data-step`) + restrained ambient `sl-flow` SVG path pulse (`systems-keynote` / `karpathy-whiteboard`). Honors `prefers-reduced-motion`; all static exports render the final complete state.
-- **Declarative Data Charts**: Built-in zero-dependency SVG chart engine (`bar`, `stacked-bar`, `horizontal-bar`, `line`, `pareto`) with callout annotations & dashed speedup arrows, automatically styled in the locked philosophy's palette.
-- **Static Quality Linter + Visual QA Loop**: Zero-latency density, overflow, SVG `viewBox`, and philosophy anti-pattern soft warnings on `create_deck` / `patch_slide`, paired with a multimodal Visual QA workflow in `SKILL.md` (render `overview-grid.png` via `export-images` with `recordPublication: false` → inspect visually → patch in-place with `patch_slide` before publishing).
+- **Declarative Data Charts & Anti-Orphan Typography**: Built-in zero-dependency SVG chart engine (`bar`, `stacked-bar`, `horizontal-bar`, `line`, `pareto`) with callout annotations & dashed speedup arrows, paired with native CSS `text-wrap: balance` (headings) and `text-wrap: pretty` (body/tables/KPIs) across viewer, standalone HTML, PDF, and 2× PNG exports.
+- **Static Quality Linter + 6-Point Visual QA Loop**: Zero-latency density, overflow, SVG `viewBox`, and philosophy anti-pattern soft warnings on `create_deck` / `patch_slide`, paired with a mandatory multimodal Visual QA workflow in `SKILL.md` (render `overview-grid.png` via `export-images` with `recordPublication: false` → inspect visually for clipping, SVG collisions, and 1–2 word orphan line wraps → patch in-place with `patch_slide` before publishing).
 - **Standalone Presenter View (`P`)**: Exported HTML supports dual-window synced Presenter Console (Current Slide, Next Slide, Speaker Notes, Elapsed Timer) with automatic in-window Presenter HUD fallback under strict opaque iframe sandboxes.
 - **Pluggable Exporters & Publishers (`src/publishers/`)**:
-  - `local-html` — Self-contained HTML presentation (zero external runtime JS, `?embed=1`, Presenter View).
+  - `local-html` — Self-contained HTML presentation (zero external runtime JS, `?embed=1`, unified viewer controls, Presenter View).
   - `export-pdf` — Exact `960×540` 16:9 vector PDF via locally installed Chrome/Chromium.
   - `export-images` — 2× Retina (`1920×1080`) PNG per slide + composite `overview-grid.png`.
   - `export-pptx` — Hybrid native editable PowerPoint `.pptx` (`pptxgenjs` native text/tables/KPIs/notes + 2× PNG embeds for SVG schematics & charts).
   - `agent-artifacts` — Optional auto-detected adapter for the [`aa`](https://github.com/Fallenhh/agent-artifacts) CLI (activates only when `aa` + credentials exist; dynamically reads your host domain).
-  - UI-triggered local exports save cleanly to `~/Downloads/aa-slides/<deck-id>/` via the toolbar **`Export ▾`** menu.
+  - UI-triggered local exports save cleanly to `~/Downloads/aa-slides/<deck-id>/` via the toolbar **`Share ▾`** menu.
 
 ---
 
