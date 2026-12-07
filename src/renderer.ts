@@ -2176,6 +2176,7 @@ export function exportStandaloneHtml(deck: DeckRecord): string {
     body[data-shell-tone="dark"] {
       background: #0c0d10;
       color: #f4f4f5;
+      --stage-bg: #0c0d10;
       --surface-btn: #18181b;
       --bar-bg: #15161a;
       --bar-border: rgba(255, 255, 255, 0.12);
@@ -2189,6 +2190,7 @@ export function exportStandaloneHtml(deck: DeckRecord): string {
     body[data-shell-tone="light"] {
       background: #eae9e4;
       color: #18181b;
+      --stage-bg: #eae9e4;
       --surface-btn: #ffffff;
       --bar-bg: #f4f3ee;
       --bar-border: rgba(24, 24, 27, 0.13);
@@ -2353,13 +2355,14 @@ export function exportStandaloneHtml(deck: DeckRecord): string {
     .grid-view {
       position: absolute;
       inset: 0;
+      z-index: 10;
       overflow: auto;
       padding: 16px;
       display: grid;
       grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
       gap: 14px;
       align-content: start;
-      background: inherit;
+      background: var(--stage-bg);
     }
 
     .thumb-card {
@@ -2778,6 +2781,8 @@ export function exportStandaloneHtml(deck: DeckRecord): string {
 
         const hasNotes = Boolean(item.notes && item.notes.trim());
         notesDot.hidden = !hasNotes;
+        stageBox.hidden = gridOpen;
+        gridView.hidden = !gridOpen;
         btnGrid.setAttribute("aria-pressed", String(gridOpen));
         btnNotes.disabled = gridOpen || hudOpen;
         btnNotes.setAttribute("aria-pressed", String(notesOpen && !gridOpen && !hudOpen));

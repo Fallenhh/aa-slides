@@ -545,8 +545,10 @@ const viewerHtml = `<!doctype html>
     .app-shell.is-full-viewport .grid-view {
       position: absolute;
       inset: 0;
+      z-index: 10;
       max-height: none;
       padding: 12px;
+      background: var(--color-background-primary, #f7f7f5);
     }
 
     .thumb-card {
@@ -947,5 +949,5 @@ await fs.writeFile(path.join(distDir, "viewer.html"), viewerHtml, "utf-8");
 const serverStat = await fs.stat(path.join(distDir, "server.mjs"));
 const viewerStat = await fs.stat(path.join(distDir, "viewer.html"));
 console.log(
-  `Built aa-slides v0.5.5: server.mjs (${(serverStat.size / 1024).toFixed(1)} KB), viewer.html (${(viewerStat.size / 1024).toFixed(1)} KB)`,
+  `Built aa-slides v0.5.6: server.mjs (${(serverStat.size / 1024).toFixed(1)} KB), viewer.html (${(viewerStat.size / 1024).toFixed(1)} KB)`,
 );
