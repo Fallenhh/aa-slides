@@ -43,12 +43,18 @@ The exact same source material should produce **completely different decks** dep
    - **Tier 2 (Broad Engineering / ML Practitioner)**: Pretraining vs. RL post-training, weight quantization (`BF16` / `FP8` / `INT4`), cloud network bandwidth costs.
    - **Tier 3 (AI Systems / Infra Engineer)**: Disaggregated trainer-vs-rollout clusters, All-Reduce vs. 1-to-N broadcast, serving engines (`vLLM` / `SGLang`), cross-region WAN egress bottlenecks.
    - **Tier 4 (Domain Specialist — e.g. RL Infra)**: Async off-policy RL (`logp_old`, importance sampling), sparse XOR delta coalescing over native quantized weights, scale hysteresis, lock-free CUDA Graph patching (`atomicXor`).
-3. **Probe interactively from shallow to deep — one frontier checkpoint at a time**:
-   - Start at the foundational checkpoint grounded in the material's actual concepts (e.g., *"Before designing the deck, let's calibrate for your audience's background. Do you expect them to already know **how LLMs work and that training/inference runs on GPU clusters**?"*).
-   - **If Yes** → step **one tier deeper** (*"Great — do you expect them to already know **AI infra fundamentals like distributed GPU training, BF16/FP8 quantization, and WAN egress costs**?"*).
-   - **If Yes again** → step to the **specialist tier** (*"Got it — how about **RL post-training infra specifically (disaggregated trainer/rollout fleets, async `logp_old`, weight-sync bottlenecks)**?"*).
-   - **Stop immediately** as soon as the user answers **No** or **Partially / high-level only** — you have located the exact **knowledge frontier**!
-   - Keep probing crisp and conversational (**1–3 short turns max**, never dump a wall of 10 survey questions). Ask one concise question per turn (plain text for simple Yes/No, or `ask_question` when combining 2–3 structured choices such as frontier + talk goal).
+3. **Probe interactively from shallow to deep via the harness's choice UI (`ask_question`) — one frontier checkpoint at a time**:
+   - **Always use the interactive multiple-choice tool (`ask_question`) when available** so the user can calibrate with a single click instead of typing paragraphs (fall back to plain text only in environments without a choice UI).
+   - At each tier, ask **one crisp question** anchored in real concepts from the source material with **3 graduated familiarity choices** (never a bare yes/no):
+     - *Familiar (assume known — probe deeper)*
+     - *High-level / partial (frontier is right here — build a visual bridge)*
+     - *Unfamiliar (below-floor — explain from scratch with analogies)*
+   - **Shallow → Deep Progression**:
+     - **Checkpoint 1 (Foundational / Tier 1)**: e.g. *"Do you expect the audience to already understand **how LLMs work and that training/inference runs on GPU clusters**?"*
+     - **If Familiar → Checkpoint 2 (Broad ML / Infra / Tier 2)**: e.g. *"How familiar are they with **AI infra fundamentals** (RL post-training vs. pretraining, BF16/FP8/INT4 quantization, cloud WAN bandwidth costs)?"*
+     - **If Familiar again → Checkpoint 3 (Domain Specialist / Tier 3→4)**: e.g. *"How familiar are they with **RL post-training infra** (disaggregated trainer/rollout clusters, async `logp_old`/TIS, weight-sync bottlenecks)?"*
+   - **Stop immediately** as soon as the user selects *High-level / partial* or *Unfamiliar* (or completes Checkpoint 3) — you have located the exact **knowledge frontier**!
+   - Keep it fast (**1–3 clickable rounds max**; optionally include a quick *Presentation Goal* choice on the final checkpoint if helpful to confirm the narrative arc).
 4. **Translate the Calibrated Frontier into Deck Design**:
 
 | Calibrated Frontier | Below Frontier (Skip — Assumed Known) | At Frontier (1 Crisp Bridge Slide) | Above Frontier (Depth & Visuals) | Best-Fit Philosophies |
