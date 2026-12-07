@@ -2,8 +2,9 @@
 name: aa-slides
 description: >-
   Generate, preview, inline-edit, import, animate, and export 16:9 slide decks inside
-  Antigravity using the `aa-slides` MCP App plugin, built around 5 immutable
-  presentation philosophies (`claude-editorial`, `systems-keynote`, `apple-keynote`,
+  Antigravity using the `aa-slides` MCP App plugin, built around interactive Audience
+  Knowledge Frontier calibration (shallow-to-deep probing), 5 immutable presentation
+  philosophies (`claude-editorial`, `systems-keynote`, `apple-keynote`,
   `swiss-pyramid`, `karpathy-whiteboard`), 3-layer philosophy-native motion,
   declarative SVG charts, inline SVG schematics, targeted `patch_slide` + Ask AI
   editing, round-trip `import_deck`, Presenter View, and pluggable exporters (HTML,
@@ -14,11 +15,58 @@ description: >-
 
 # Slides Plugin (`aa-slides` v0.5)
 
-A slide **philosophy** is NOT a color skin — it governs headline grammar, information density, layout vocabulary, chart/diagram style, and motion cadence.
+Great decks are shaped by two locked decisions **before** writing a single slide:
+1. **Who is in the room** (their exact *knowledge frontier*, calibrated via shallow-to-deep probing after reading the source material).
+2. **Which presentation philosophy** governs the deck's visual grammar, density, layout vocabulary, and motion cadence.
 
 > **Immutable Philosophy Rule**: Commit to ONE `philosophy` before calling `create_deck`. Once a deck is created, its `philosophy` is **permanently locked** (no runtime switcher, and `create_deck` rejects changing `philosophy` on an existing `deckId`). To use a different philosophy, create a new deck.
 
-## 1. Choose the Right Philosophy Upfront
+---
+
+## 1. Audience Knowledge Frontier Calibration (Pre-Authoring Probe)
+
+The exact same source material should produce **completely different decks** depending on the audience's background (e.g., an AI-curious general audience vs. AI Infra engineers/researchers vs. RL Infra specialists). Never guess depth blindly or ask a vague *"Who is your audience?"*.
+
+### When to Run vs. Skip
+- **Run by default** whenever creating a **new deck** from source material (paper, RFC, URL, doc, repo, or technical topic) and the user has not already specified the audience's technical baseline.
+- **Skip** when:
+  - Patching or refining an existing deck (`patch_slide`).
+  - The user already gave an explicit audience & depth brief (or explicitly said *"skip questions and generate directly"*).
+  - Running inside a non-interactive background subagent (instead, state the assumed audience tier clearly in the final summary).
+
+### Interactive Shallow-to-Deep Probing Protocol ("Grill-Me" Style)
+
+1. **Read the source material completely first** (fetch URL / read files / inspect codebase) *before* asking the user anything.
+2. **Extract a 4-tier Concept Ladder (Shallow → Deep)** directly from the real concepts in that material.
+   *Example ladder for a cross-WAN RL weight-sync systems paper:*
+   - **Tier 1 (General / AI-Curious)**: What an LLM is, and that models are trained & served on GPU clusters.
+   - **Tier 2 (Broad Engineering / ML Practitioner)**: Pretraining vs. RL post-training, weight quantization (`BF16` / `FP8` / `INT4`), cloud network bandwidth costs.
+   - **Tier 3 (AI Systems / Infra Engineer)**: Disaggregated trainer-vs-rollout clusters, All-Reduce vs. 1-to-N broadcast, serving engines (`vLLM` / `SGLang`), cross-region WAN egress bottlenecks.
+   - **Tier 4 (Domain Specialist — e.g. RL Infra)**: Async off-policy RL (`logp_old`, importance sampling), sparse XOR delta coalescing over native quantized weights, scale hysteresis, lock-free CUDA Graph patching (`atomicXor`).
+3. **Probe interactively from shallow to deep — one frontier checkpoint at a time**:
+   - Start at the foundational checkpoint grounded in the material's actual concepts (e.g., *"Before designing the deck, let's calibrate for your audience's background. Do you expect them to already know **how LLMs work and that training/inference runs on GPU clusters**?"*).
+   - **If Yes** → step **one tier deeper** (*"Great — do you expect them to already know **AI infra fundamentals like distributed GPU training, BF16/FP8 quantization, and WAN egress costs**?"*).
+   - **If Yes again** → step to the **specialist tier** (*"Got it — how about **RL post-training infra specifically (disaggregated trainer/rollout fleets, async `logp_old`, weight-sync bottlenecks)**?"*).
+   - **Stop immediately** as soon as the user answers **No** or **Partially / high-level only** — you have located the exact **knowledge frontier**!
+   - Keep probing crisp and conversational (**1–3 short turns max**, never dump a wall of 10 survey questions). Ask one concise question per turn (plain text for simple Yes/No, or `ask_question` when combining 2–3 structured choices such as frontier + talk goal).
+4. **Translate the Calibrated Frontier into Deck Design**:
+
+| Calibrated Frontier | Below Frontier (Skip — Assumed Known) | At Frontier (1 Crisp Bridge Slide) | Above Frontier (Depth & Visuals) | Best-Fit Philosophies |
+| :--- | :--- | :--- | :--- | :--- |
+| **Tier 1 · General / Curious** | None | Everyday mental model & why the problem matters | High-level conceptual flow, 1–2 headline numbers, zero low-level jargon or kernel names | `apple-keynote`, `claude-editorial` |
+| **Tier 2 · Broad Tech / ML** | Basic LLM & training concepts | Core tension + high-level architecture | Clean 3–5 box system diagram + simple cost/speedup bar chart; skip bit-level mechanics | `claude-editorial`, `karpathy-whiteboard`, `swiss-pyramid` |
+| **Tier 3 · AI Infra Engineer / Researcher** | Distributed training/serving, quantization, cloud egress | 1-slide domain bridge (e.g. why RL flips WAN topology) | Multi-node SVG blueprints, comparative tables, stacked-bar/Pareto charts; explain niche RL terms inline | `systems-keynote`, `swiss-pyramid`, `karpathy-whiteboard` |
+| **Tier 4 · Domain Specialist** | Entire domain primer & textbook definitions | Open directly on the unsolved bottleneck / gap | Full protocol invariants, bit-level/kernel mechanics, precision-vs-accuracy curves, kill-gate ablations | `systems-keynote`, `swiss-pyramid` |
+
+- **Three Hard Calibration Rules**:
+  1. **Never lecture below the frontier**: Wasting Slide 2 explaining "What is an LLM?" to AI Infra engineers signals mismatch.
+  2. **Always build a visual bridge right at the frontier**: Dedicate 1 clear visual slide connecting what the audience already knows to the deck's core tension.
+  3. **Unpack above-frontier innovations progressively**: For deeper technical ideas, either abstract away sub-layer mechanics (Tiers 1–2) or reveal them step-by-step via `step: 1, 2` / `karpathy-whiteboard` intuition (Tiers 3–4).
+- Confirm the calibrated **Audience Frontier + Locked Philosophy + Slide Arc** briefly (2–3 lines) and proceed to `create_deck`.
+
+---
+
+## 2. Choose the Right Philosophy Upfront
 
 | `philosophy` | Archetype | Motion Cadence | When to Pick It |
 | :--- | :--- | :--- | :--- |
@@ -30,7 +78,7 @@ A slide **philosophy** is NOT a color skin — it governs headline grammar, info
 
 ---
 
-## 2. Philosophy Authoring Contracts
+## 3. Philosophy Authoring Contracts
 
 Follow the contract for the chosen philosophy strictly — `create_deck` runs a zero-latency static linter and returns soft `warnings[]` if word density, code lines, or philosophy anti-patterns are triggered.
 
@@ -65,7 +113,7 @@ Follow the contract for the chosen philosophy strictly — `create_deck` runs a 
 
 ---
 
-## 3. Progressive Steps, Declarative Charts & Inline SVG
+## 4. Progressive Steps, Declarative Charts & Inline SVG
 
 - **In-Slide Steps (`step: 1, 2, ...`)**: Set `step` on `tiles`, `columns`, `metrics`, `milestones`, `heroMetric`, set `stepBullets: true`, or put `data-step="1"` on SVG `<g>` groups. Interactive viewers play steps on `→`/`Space` (`Shift+→` skips slide); thumbnails and all static exports (PDF/PNG/PPTX) always render the final complete state.
 - **Declarative Charts (`chart`)**: Prefer `chart` over hand-written SVG for quantitative data (`bar`, `stacked-bar`, `horizontal-bar`, `line`, `pareto`) with `annotations` for callouts & dashed speedup arrows. Automatically styled in the locked philosophy's exact palette.
@@ -73,7 +121,7 @@ Follow the contract for the chosen philosophy strictly — `create_deck` runs a 
 
 ---
 
-## 4. Tools & Pluggable Export / Publish Adapters
+## 5. Tools & Pluggable Export / Publish Adapters
 
 1. **`create_deck`**: Create a brand-new deck (or full replacement) under ONE locked `philosophy` (renders inline; returns any soft lint `warnings`).
 2. **`patch_slide`**: **Prefer this over `create_deck` whenever editing, inserting, deleting, duplicating, or reordering 1–2 slides** — especially when the user attaches a slide via the viewer's **`Ask AI`** button! Supports `action: "update" | "insert" | "delete" | "duplicate" | "move"`, `slideIndex` or `slideId`, partial `slide` merge, `clearFields` (e.g., `["svg"]` when switching to `chart`), preserves the locked `philosophy`, lints the updated deck, and jumps the viewer straight to the edited slide.
@@ -90,7 +138,7 @@ Follow the contract for the chosen philosophy strictly — `create_deck` runs a 
 
 ---
 
-## 5. Mandatory Visual QA Review Loop (Multimodal Self-Check)
+## 6. Mandatory Visual QA Review Loop (Multimodal Self-Check)
 
 Static lint warnings cannot catch visual crowding, SVG label collisions, or awkward line wraps. Whenever `export-images` is available (check `list_decks` / `create_deck` publisher status), **run a visual inspection pass before delivering the final deck or publishing it remotely**:
 
