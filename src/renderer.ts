@@ -763,6 +763,37 @@ export const SLIDE_CANVAS_CSS = `
   user-select: text;
 }
 
+/* Typographic orphan-word & uneven-wrap prevention */
+.sl-title,
+.sl-cover-title,
+.sl-closing-title,
+.sl-section-title,
+.sl-billboard-title,
+.sl-pillar-heading,
+.sl-col-heading,
+.sl-tile-title,
+.sl-bp-tile-title,
+.sl-quote-text {
+  text-wrap: balance;
+}
+.sl-lead,
+.sl-cover-subtitle,
+.sl-closing-sub,
+.sl-section-sub,
+.sl-billboard-sub,
+.sl-pillar-body,
+.sl-col-body,
+.sl-col-sec-text,
+.sl-tile-body,
+.sl-bp-tile-body,
+.sl-metric-label,
+.sl-metric-detail,
+.sl-bullets li,
+.sl-table td,
+.sl-takeaway {
+  text-wrap: pretty;
+}
+
 /* =========================================================================
    3-LAYER PHILOSOPHY-NATIVE MOTION (Disabled when data-static="1" or reduced-motion)
    ========================================================================= */

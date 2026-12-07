@@ -151,8 +151,9 @@ Static lint warnings cannot catch visual crowding, SVG label collisions, or awkw
 1. **Render to a temporary QA folder** (never pollute `~/Downloads/aa-slides/` or deck metadata):
    - Call `publish_deck({ deckId, publisher: "export-images", outputPath: "/tmp/aa-slides-qa-<deckId>", recordPublication: false })` (or your conversation scratch directory).
    - Note: `export-images` always renders every slide in its **final complete state** (`overview-grid.png` + 2× `slide-01.png`..`slide-NN.png`).
-2. **Inspect `overview-grid.png` with your vision (`read_file`)** to scan every slide at once against this 5-point checklist:
+2. **Inspect `overview-grid.png` with your vision (`read_file`)** to scan every slide at once against this 6-point checklist:
    - **No clipping or overflow**: No text cut off at slide edges, no cards/tables colliding with the bottom `takeaway` strip or footer.
+   - **No orphan words or avoidable extra line wraps (anti-widow check)**: Carefully inspect every headline, subtitle, `lead`, card body, `sections[].text`, KPI `detail`, table cell, and `takeaway` strip for **dangling 1–2 word orphan lines** (where a sentence barely exceeds its container width and spills just a single word like `"sync."`, `"Gbps"`, `"norm"`, or `"coalescing"` onto an extra line). Whenever spotted, **tighten or rephrase by 1–3 words via `patch_slide`** so the copy fits cleanly on 1 line (or wraps evenly across 2 balanced lines) rather than leaving an awkward stub line.
    - **Clean SVG & chart geometry**: No labels overlapping boxes, arrows, or data points; readable font sizes; strict adherence to the locked philosophy's single accent color.
    - **Whitespace & hierarchy**: Generous breathing room matching the locked philosophy (e.g., radical emptiness on `apple-keynote` billboards, balanced grids on `claude-editorial` / `swiss-pyramid`).
    - **Visual rhythm**: Layouts vary naturally across slides; no monotonous walls of text.

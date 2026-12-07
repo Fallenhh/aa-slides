@@ -1,7 +1,7 @@
 {
   "name": "aa-slides",
   "displayName": "Slides",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "description": "Generate, present, inline-edit, import, and export 16:9 slide decks inside Antigravity under 5 immutable presentation philosophies with 3-layer philosophy-native motion, declarative SVG charts, inline schematics, Ask AI slide patching, Grid slide reordering, Presenter View, and pluggable exporters (HTML, PDF, PNG + Overview, Editable PPTX, and auto-detected Agent Artifacts).",
   "logo": "assets/logo.svg",
   "author": {
