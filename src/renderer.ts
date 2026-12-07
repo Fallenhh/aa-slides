@@ -2110,6 +2110,15 @@ export function exportStandaloneHtml(deck: DeckRecord): string {
             ? "#1D4ED8"
             : "#C25B3A";
 
+  const compactPhilMap: Record<PhilosophyId, string> = {
+    "claude-editorial": "Editorial",
+    "systems-keynote": "Systems",
+    "apple-keynote": "Apple",
+    "swiss-pyramid": "Swiss",
+    "karpathy-whiteboard": "Whiteboard",
+  };
+  const compactPhilLabel = compactPhilMap[philosophy] || meta.shortName;
+
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -2121,6 +2130,7 @@ export function exportStandaloneHtml(deck: DeckRecord): string {
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&family=Noto+Serif+SC:wght@400;500;600&display=swap">
   <style>
     * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
     html, body {
       margin: 0;
       padding: 0;
@@ -2128,69 +2138,123 @@ export function exportStandaloneHtml(deck: DeckRecord): string {
       height: 100%;
       overflow: hidden;
       font-family: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
+      font-size: 12.5px;
+      line-height: 1.4;
+      -webkit-font-smoothing: antialiased;
     }
     body[data-shell-tone="dark"] {
-      background: #050608;
-      color: #d9dde4;
-      --bar-border: rgba(255, 255, 255, 0.10);
-      --bar-bg: #0c0d11;
-      --badge-bg: rgba(255, 255, 255, 0.08);
+      background: #0c0d10;
+      color: #f4f4f5;
+      --surface-btn: #18181b;
+      --bar-bg: #15161a;
+      --bar-border: rgba(255, 255, 255, 0.12);
+      --bar-border-strong: rgba(255, 255, 255, 0.22);
+      --badge-bg: rgba(255, 255, 255, 0.10);
+      --hover-bg: rgba(255, 255, 255, 0.12);
+      --active-bg: rgba(255, 255, 255, 0.18);
+      --muted-ink: #a1a1aa;
       --progress: ${accentHex};
     }
     body[data-shell-tone="light"] {
-      background: #EAE9E4;
-      color: #1F2320;
-      --bar-border: rgba(24, 24, 27, 0.12);
-      --bar-bg: #F4F3EE;
-      --badge-bg: rgba(24, 24, 27, 0.07);
+      background: #eae9e4;
+      color: #18181b;
+      --surface-btn: #ffffff;
+      --bar-bg: #f4f3ee;
+      --bar-border: rgba(24, 24, 27, 0.13);
+      --bar-border-strong: rgba(24, 24, 27, 0.24);
+      --badge-bg: rgba(24, 24, 27, 0.08);
+      --hover-bg: rgba(24, 24, 27, 0.07);
+      --active-bg: rgba(24, 24, 27, 0.13);
+      --muted-ink: #52525b;
       --progress: ${accentHex};
     }
 
     .deck-shell { width: 100%; height: 100%; display: flex; flex-direction: column; }
 
+    /* ---- Top Bar (matches Antigravity Viewer v0.5) ---- */
     .topbar {
-      height: 46px;
-      padding: 0 16px;
+      height: 40px;
+      padding: 0 12px;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 12px;
+      gap: 10px;
       background: var(--bar-bg);
       border-bottom: 1px solid var(--bar-border);
-      font-size: 13px;
       flex-shrink: 0;
     }
     body[data-embed="1"] .topbar { display: none; }
 
-    .topbar-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
-    .deck-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .topbar-left { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; overflow: hidden; }
+    .deck-name { font-weight: 600; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
     .philosophy-badge {
-      font-size: 11px;
+      font-size: 10.5px;
       font-weight: 500;
-      padding: 2px 8px;
+      padding: 2px 7px;
       border-radius: 99px;
       background: var(--badge-bg);
-      opacity: 0.85;
+      color: var(--muted-ink);
       white-space: nowrap;
       flex-shrink: 0;
+      user-select: none;
     }
     .topbar-right { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 
     .ctrl-btn {
       appearance: none;
-      background: transparent;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      height: 26px;
+      padding: 0 8px;
+      background: var(--surface-btn);
       color: inherit;
       border: 1px solid var(--bar-border);
       border-radius: 6px;
-      padding: 5px 10px;
       font: inherit;
-      font-size: 12px;
+      font-size: 11.5px;
       font-weight: 500;
       cursor: pointer;
+      white-space: nowrap;
+      user-select: none;
+      position: relative;
+      transition: background-color 110ms ease, border-color 110ms ease;
     }
-    .ctrl-btn:hover:not(:disabled) { background: var(--badge-bg); }
-    .ctrl-btn:disabled { opacity: 0.38; cursor: default; }
-    .ctrl-btn[aria-pressed="true"] { background: var(--badge-bg); font-weight: 600; }
+    .ctrl-btn svg { width: 13px; height: 13px; flex-shrink: 0; display: block; }
+    .ctrl-btn--icon { width: 28px; padding: 0; }
+    .ctrl-btn:hover:not(:disabled) { background: var(--hover-bg); }
+    .ctrl-btn:disabled { opacity: 0.36; cursor: default; }
+    .ctrl-btn[aria-pressed="true"] { background: var(--active-bg); font-weight: 600; }
+
+    .btn-group {
+      display: inline-flex;
+      align-items: center;
+      border-radius: 6px;
+      border: 1px solid var(--bar-border);
+      background: var(--surface-btn);
+      overflow: hidden;
+    }
+    .btn-group .ctrl-btn {
+      border: 0;
+      border-radius: 0;
+      height: 24px;
+      background: transparent;
+    }
+    .btn-group .ctrl-btn + .ctrl-btn { border-left: 1px solid var(--bar-border); }
+    .btn-group .ctrl-btn:hover:not(:disabled) { background: var(--hover-bg); }
+    .btn-group .ctrl-btn[aria-pressed="true"] { background: var(--active-bg); }
+
+    .dot-indicator {
+      position: absolute;
+      top: 4px;
+      right: 4px;
+      width: 5px;
+      height: 5px;
+      border-radius: 99px;
+      background: var(--progress);
+      pointer-events: none;
+    }
 
     .main-area {
       flex: 1;
@@ -2207,7 +2271,7 @@ export function exportStandaloneHtml(deck: DeckRecord): string {
       display: flex;
       align-items: center;
       justify-content: center;
-      padding: 18px 20px;
+      padding: 16px 20px;
       position: relative;
       overflow: hidden;
     }
@@ -2217,7 +2281,7 @@ export function exportStandaloneHtml(deck: DeckRecord): string {
       position: relative;
       border-radius: 8px;
       overflow: hidden;
-      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.28), 0 0 0 1px var(--bar-border);
+      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.24), 0 0 0 1px var(--bar-border);
     }
     .stage-scaler { transform-origin: top left; }
 
@@ -2233,7 +2297,6 @@ export function exportStandaloneHtml(deck: DeckRecord): string {
       flex-shrink: 0;
       overflow: auto;
     }
-    .presenter-hud[hidden] { display: none; }
     .hud-timer-row {
       display: flex;
       align-items: center;
@@ -2243,7 +2306,7 @@ export function exportStandaloneHtml(deck: DeckRecord): string {
       border-bottom: 1px solid var(--bar-border);
     }
     .hud-timer { font-family: "IBM Plex Mono", monospace; font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
-    .hud-label { font-size: 10.5px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; opacity: 0.65; margin-bottom: 6px; }
+    .hud-label { font-size: 10.5px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted-ink); margin-bottom: 6px; }
     .hud-next-frame {
       width: 100%;
       aspect-ratio: 16 / 9;
@@ -2254,67 +2317,170 @@ export function exportStandaloneHtml(deck: DeckRecord): string {
       pointer-events: none;
     }
     .hud-next-scaler { position: absolute; top: 0; left: 0; transform-origin: top left; }
-    .hud-notes { font-size: 13.5px; line-height: 1.58; white-space: pre-wrap; opacity: 0.92; }
+    .hud-notes { font-size: 13px; line-height: 1.55; white-space: pre-wrap; opacity: 0.92; }
 
     .grid-view {
       position: absolute;
       inset: 0;
       overflow: auto;
-      padding: 20px;
+      padding: 16px;
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-      gap: 16px;
+      grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+      gap: 14px;
       align-content: start;
       background: inherit;
     }
-    .grid-view[hidden] { display: none; }
 
     .thumb-card {
       appearance: none;
-      border: 2px solid transparent;
+      border: 1.5px solid var(--bar-border);
       border-radius: 8px;
-      padding: 6px;
-      background: var(--badge-bg);
+      padding: 5px;
+      background: var(--bar-bg);
       color: inherit;
       cursor: pointer;
       text-align: left;
       display: flex;
       flex-direction: column;
       gap: 6px;
+      transition: border-color 110ms ease;
     }
+    .thumb-card:hover { border-color: var(--bar-border-strong); }
     .thumb-card.active { border-color: var(--progress); }
-    .thumb-frame { position: relative; width: 100%; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 4px; pointer-events: none; }
+    .thumb-frame { position: relative; width: 100%; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 5px; pointer-events: none; }
     .thumb-scaler { position: absolute; top: 0; left: 0; transform-origin: top left; }
-    .thumb-meta { font-size: 11.5px; display: flex; gap: 6px; opacity: 0.85; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .thumb-meta { font-size: 11px; display: flex; align-items: baseline; gap: 5px; white-space: nowrap; overflow: hidden; padding: 0 2px; }
+    .thumb-num { font-family: "IBM Plex Mono", monospace; font-size: 10.5px; color: var(--muted-ink); flex-shrink: 0; }
+    .thumb-title { overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
 
+    /* ---- Fixed-Height Notes Drawer (Zero Vertical Jitter) ---- */
     .notes-bar {
-      padding: 10px 18px;
+      height: 76px;
+      padding: 8px 14px;
       background: var(--bar-bg);
       border-top: 1px solid var(--bar-border);
-      font-size: 13px;
-      line-height: 1.5;
-      max-height: 110px;
+      font-size: 12px;
+      line-height: 1.48;
+      color: var(--muted-ink);
       overflow: auto;
       flex-shrink: 0;
     }
-    .notes-bar[hidden] { display: none; }
+    .notes-bar.is-empty { opacity: 0.65; font-style: italic; }
 
+    /* ---- Bottom Bar (Unified Fixed Nav Geometry — 0px Drift) ---- */
     .bottombar {
-      height: 46px;
-      padding: 0 16px;
+      height: 40px;
+      padding: 0 12px;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 12px;
+      gap: 10px;
       background: var(--bar-bg);
       border-top: 1px solid var(--bar-border);
-      font-size: 12.5px;
       flex-shrink: 0;
     }
-    .progress-track { flex: 1; max-width: 340px; height: 4px; background: var(--badge-bg); border-radius: 99px; overflow: hidden; }
-    .progress-fill { height: 100%; background: var(--progress); width: 0%; }
-    .nav-group { display: flex; align-items: center; gap: 8px; }
-    .counter { font-family: "IBM Plex Mono", monospace; font-variant-numeric: tabular-nums; min-width: 60px; text-align: center; }
+    .nav-cluster { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+    .nav-pill {
+      display: inline-flex;
+      align-items: center;
+      height: 26px;
+      border-radius: 6px;
+      border: 1px solid var(--bar-border);
+      background: var(--surface-btn);
+      overflow: hidden;
+      flex-shrink: 0;
+    }
+    .nav-pill .nav-btn {
+      appearance: none;
+      width: 28px;
+      height: 24px;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      color: inherit;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .nav-pill .nav-btn:hover:not(:disabled) { background: var(--hover-bg); }
+    .nav-pill .nav-btn:disabled { opacity: 0.34; cursor: default; }
+    .nav-pill .nav-btn svg { width: 14px; height: 14px; display: block; }
+    .counter {
+      width: 52px;
+      flex-shrink: 0;
+      text-align: center;
+      font-family: "IBM Plex Mono", ui-monospace, monospace;
+      font-size: 11.5px;
+      font-weight: 500;
+      font-variant-numeric: tabular-nums;
+      color: var(--muted-ink);
+      border-left: 1px solid var(--bar-border);
+      border-right: 1px solid var(--bar-border);
+      line-height: 24px;
+      user-select: none;
+    }
+    .step-dots {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 0 6px;
+      height: 20px;
+      border-radius: 99px;
+      background: var(--badge-bg);
+      flex-shrink: 0;
+    }
+    .step-dot {
+      width: 5px;
+      height: 5px;
+      border-radius: 99px;
+      background: var(--bar-border-strong);
+      transition: background-color 140ms ease, transform 140ms ease;
+    }
+    .step-dot.is-filled { background: var(--progress); }
+    .step-dot.is-current { transform: scale(1.25); }
+
+    .progress-track {
+      flex: 1 1 80px;
+      max-width: 260px;
+      min-width: 48px;
+      height: 18px;
+      display: flex;
+      align-items: center;
+      cursor: pointer;
+    }
+    .progress-rail {
+      width: 100%;
+      height: 4px;
+      background: var(--badge-bg);
+      border-radius: 99px;
+      overflow: hidden;
+    }
+    .progress-fill {
+      height: 100%;
+      background: var(--progress);
+      width: 0%;
+      transition: width 160ms ease-out;
+    }
+    .status-hint {
+      font-size: 11px;
+      color: var(--muted-ink);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      text-align: right;
+      flex-shrink: 0;
+    }
+
+    @media (max-width: 600px) {
+      .philosophy-badge { display: none; }
+    }
+    @media (max-width: 520px) {
+      .progress-track { display: none; }
+      #btn-present-label { display: none; }
+      #btn-present { width: 28px; padding: 0; }
+    }
 
     ${SLIDE_CANVAS_CSS}
   </style>
@@ -2323,14 +2489,28 @@ export function exportStandaloneHtml(deck: DeckRecord): string {
   <div class="deck-shell">
     <header class="topbar">
       <div class="topbar-left">
-        <span class="deck-name">${safeTitle}</span>
-        <span class="philosophy-badge">${escapeHtml(meta.shortName)}</span>
+        <span class="deck-name" title="${safeTitle}">${safeTitle}</span>
+        <span class="philosophy-badge" title="${escapeHtml(meta.name)} — ${escapeHtml(meta.tagline)}">${escapeHtml(compactPhilLabel)}</span>
       </div>
       <div class="topbar-right">
-        <button class="ctrl-btn" id="btn-grid" type="button">Grid</button>
-        <button class="ctrl-btn" id="btn-notes" type="button" hidden>Notes</button>
-        <button class="ctrl-btn" id="btn-present" type="button" title="Presenter View (P)">Present</button>
-        <button class="ctrl-btn" id="btn-fs" type="button">Fullscreen</button>
+        <div class="btn-group">
+          <button class="ctrl-btn ctrl-btn--icon" id="btn-grid" type="button" aria-pressed="false" title="Grid overview (G)" aria-label="Grid overview">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="2.2" y="2.2" width="4.6" height="4.6" rx="1"/><rect x="9.2" y="2.2" width="4.6" height="4.6" rx="1"/><rect x="2.2" y="9.2" width="4.6" height="4.6" rx="1"/><rect x="9.2" y="9.2" width="4.6" height="4.6" rx="1"/></svg>
+          </button>
+          <button class="ctrl-btn ctrl-btn--icon" id="btn-notes" type="button" aria-pressed="false" title="Speaker notes (N)" aria-label="Speaker notes">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h10M3 8h10M3 12h6"/></svg>
+            <span class="dot-indicator" id="notes-dot" hidden></span>
+          </button>
+        </div>
+        <div class="btn-group">
+          <button class="ctrl-btn" id="btn-present" type="button" aria-pressed="false" title="Presenter View (P)">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="12" height="8.5" rx="1.4"/><path d="M5.5 14h5M8 11.5V14"/></svg>
+            <span id="btn-present-label">Present</span>
+          </button>
+          <button class="ctrl-btn ctrl-btn--icon" id="btn-fs" type="button" title="Fullscreen (F)" aria-label="Fullscreen">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6V3.5a1 1 0 0 1 1-1H6M10 2.5h2.5a1 1 0 0 1 1 1V6M13.5 10v2.5a1 1 0 0 1-1 1H10M6 13.5H3.5a1 1 0 0 1-1-1V10"/></svg>
+          </button>
+        </div>
       </div>
     </header>
 
@@ -2370,15 +2550,24 @@ export function exportStandaloneHtml(deck: DeckRecord): string {
     <aside class="notes-bar" id="notes-bar" hidden></aside>
 
     <footer class="bottombar">
-      <div class="nav-group">
-        <button class="ctrl-btn" id="btn-prev" type="button">← Prev</button>
-        <span class="counter" id="counter">1 / ${renderedSlides.length}</span>
-        <button class="ctrl-btn" id="btn-next" type="button">Next →</button>
+      <div class="nav-cluster">
+        <div class="nav-pill">
+          <button class="nav-btn" id="btn-prev" type="button" title="Previous (←)" aria-label="Previous slide">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.5L5.5 8 10 12.5"/></svg>
+          </button>
+          <span class="counter" id="counter">1 / ${renderedSlides.length}</span>
+          <button class="nav-btn" id="btn-next" type="button" title="Next (→ / Space)" aria-label="Next slide">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5L10.5 8 6 12.5"/></svg>
+          </button>
+        </div>
+        <div class="step-dots" id="step-dots" hidden></div>
       </div>
-      <div class="progress-track" aria-hidden="true">
-        <div class="progress-fill" id="progress-fill"></div>
+      <div class="progress-track" id="progress-track" title="Click to jump to a slide">
+        <div class="progress-rail">
+          <div class="progress-fill" id="progress-fill"></div>
+        </div>
       </div>
-      <div style="opacity:0.62;font-size:11.5px;">← / → · G Grid · P Present</div>
+      <div class="status-hint">←/→ · G grid · P present</div>
     </footer>
   </div>
 
@@ -2441,11 +2630,14 @@ export function exportStandaloneHtml(deck: DeckRecord): string {
       const gridView = document.getElementById("grid-view");
       const notesBar = document.getElementById("notes-bar");
       const counter = document.getElementById("counter");
+      const stepDots = document.getElementById("step-dots");
+      const progressTrack = document.getElementById("progress-track");
       const progressFill = document.getElementById("progress-fill");
       const btnPrev = document.getElementById("btn-prev");
       const btnNext = document.getElementById("btn-next");
       const btnGrid = document.getElementById("btn-grid");
       const btnNotes = document.getElementById("btn-notes");
+      const notesDot = document.getElementById("notes-dot");
       const btnPresent = document.getElementById("btn-present");
       const btnFs = document.getElementById("btn-fs");
       const presenterHud = document.getElementById("presenter-hud");
@@ -2517,6 +2709,23 @@ export function exportStandaloneHtml(deck: DeckRecord): string {
         hudNextScaler.style.transform = "scale(" + (nw / SLIDE_W) + ")";
       }
 
+      function renderStepDots(maxStep) {
+        if (gridOpen || maxStep <= 0) {
+          stepDots.hidden = true;
+          stepDots.innerHTML = "";
+          return;
+        }
+        stepDots.hidden = false;
+        const totalDots = maxStep + 1;
+        stepDots.title = "Step " + (step + 1) + " of " + totalDots + " (→ reveals next, Shift+→ skips slide)";
+        let html = "";
+        for (let i = 0; i < totalDots; i++) {
+          const cls = "step-dot" + (i <= step ? " is-filled" : "") + (i === step ? " is-current" : "");
+          html += '<span class="' + cls + '"></span>';
+        }
+        stepDots.innerHTML = html;
+      }
+
       function renderSlide(shouldBroadcast) {
         const item = slides[current] || { html: "", notes: "", maxStep: 0 };
         if (lastRenderedSlide !== current) {
@@ -2526,17 +2735,23 @@ export function exportStandaloneHtml(deck: DeckRecord): string {
         applySteps();
 
         const maxStep = item.maxStep || 0;
-        counter.textContent =
-          (current + 1) + " / " + Math.max(1, slides.length) +
-          (maxStep > 0 ? " (" + step + "/" + maxStep + ")" : "");
+        // Strict fixed-width "N / M" counter so Prev/Next buttons never shift horizontally
+        counter.textContent = (current + 1) + " / " + Math.max(1, slides.length);
+        renderStepDots(maxStep);
+
         progressFill.style.width = (slides.length ? ((current + 1) / slides.length) * 100 : 0) + "%";
         btnPrev.disabled = current <= 0 && step <= 0;
         btnNext.disabled = current >= slides.length - 1 && step >= maxStep;
 
         const hasNotes = Boolean(item.notes && item.notes.trim());
-        btnNotes.hidden = !hasNotes || hudOpen;
-        if (hasNotes && notesOpen && !hudOpen) {
-          notesBar.textContent = item.notes;
+        notesDot.hidden = !hasNotes;
+        btnGrid.setAttribute("aria-pressed", String(gridOpen));
+        btnNotes.disabled = gridOpen || hudOpen;
+        btnNotes.setAttribute("aria-pressed", String(notesOpen && !gridOpen && !hudOpen));
+
+        if (notesOpen && !gridOpen && !hudOpen) {
+          notesBar.classList.toggle("is-empty", !hasNotes);
+          notesBar.textContent = hasNotes ? item.notes : "No speaker notes on this slide.";
           notesBar.hidden = false;
         } else {
           notesBar.hidden = true;
@@ -2587,14 +2802,14 @@ export function exportStandaloneHtml(deck: DeckRecord): string {
           .map((s, idx) =>
             '<button type="button" class="thumb-card' + (idx === current ? " active" : "") + '" data-idx="' + idx + '">' +
               '<div class="thumb-frame"><div class="thumb-scaler"><div class="sl-canvas" data-philosophy="' + PHILOSOPHY + '" data-static="1">' + s.html + '</div></div></div>' +
-              '<div class="thumb-meta"><span>' + (idx + 1) + '.</span><span>' + esc(s.title || "Slide") + '</span></div>' +
+              '<div class="thumb-meta"><span class="thumb-num">' + (idx + 1) + '</span><span class="thumb-title">' + esc(s.title || "Slide") + '</span></div>' +
             '</button>'
           )
           .join("");
         gridView.querySelectorAll(".thumb-card").forEach((card) => {
           const frame = card.querySelector(".thumb-frame");
           const scaler = card.querySelector(".thumb-scaler");
-          const scale = (frame.clientWidth || 240) / SLIDE_W;
+          const scale = (frame.clientWidth || 220) / SLIDE_W;
           scaler.style.transform = "scale(" + scale + ")";
           card.addEventListener("click", () => {
             current = Number(card.dataset.idx);
@@ -2716,10 +2931,21 @@ export function exportStandaloneHtml(deck: DeckRecord): string {
 
       btnPrev.addEventListener("click", (e) => advance(-1, e.shiftKey));
       btnNext.addEventListener("click", (e) => advance(1, e.shiftKey));
+      progressTrack.addEventListener("click", (e) => {
+        if (slides.length <= 1) return;
+        const rect = progressTrack.getBoundingClientRect();
+        if (rect.width <= 0) return;
+        const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+        const targetIdx = Math.min(slides.length - 1, Math.floor(ratio * slides.length));
+        gridOpen = false;
+        gridView.hidden = true;
+        setPosition(targetIdx, 0, true);
+      });
       btnGrid.addEventListener("click", () => {
         gridOpen = !gridOpen;
         gridView.hidden = !gridOpen;
         if (gridOpen) renderGrid();
+        renderSlide(false);
       });
       btnNotes.addEventListener("click", () => {
         notesOpen = !notesOpen;
@@ -2761,9 +2987,11 @@ export function exportStandaloneHtml(deck: DeckRecord): string {
           gridOpen = !gridOpen;
           gridView.hidden = !gridOpen;
           if (gridOpen) renderGrid();
+          renderSlide(false);
         } else if (e.key === "Escape" && gridOpen) {
           gridOpen = false;
           gridView.hidden = true;
+          renderSlide(false);
         } else if (e.key === "n" || e.key === "N") {
           notesOpen = !notesOpen;
           renderSlide(false);
