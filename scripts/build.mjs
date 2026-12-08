@@ -983,5 +983,5 @@ await fs.writeFile(path.join(distDir, "viewer.html"), viewerHtml, "utf-8");
 const serverStat = await fs.stat(path.join(distDir, "server.mjs"));
 const viewerStat = await fs.stat(path.join(distDir, "viewer.html"));
 console.log(
-  `Built aa-slides v0.5.8: server.mjs (${(serverStat.size / 1024).toFixed(1)} KB), viewer.html (${(viewerStat.size / 1024).toFixed(1)} KB)`,
+  `Built aa-slides v0.5.9: server.mjs (${(serverStat.size / 1024).toFixed(1)} KB), viewer.html (${(viewerStat.size / 1024).toFixed(1)} KB)`,
 );

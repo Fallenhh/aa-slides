@@ -100,7 +100,7 @@ const state: AppState = {
   hostContext: undefined,
 };
 
-const app = new App({ name: "aa-slides", version: "0.5.8" }, {});
+const app = new App({ name: "aa-slides", version: "0.5.9" }, {});
 
 // DOM elements
 const shellEl = document.getElementById("app-shell") as HTMLElement;
@@ -1555,6 +1555,103 @@ stageWrap.addEventListener("pointerdown", (e) => {
     }
   }
 });
+
+// Mouse wheel & trackpad scroll navigation (yields cleanly at first/last slide so outer host chat can scroll)
+const WHEEL_THRESHOLD = 40;
+const WHEEL_COOLDOWN_MS = 240;
+const WHEEL_GESTURE_GAP_MS = 130;
+let wheelAccum = 0;
+let wheelLastTs = 0;
+let wheelLockedUntil = 0;
+let wheelTriggered = false;
+let wheelLastDir = 0;
+let wheelPostCooldownMin = Infinity;
+
+function hasScrollableAncestor(target: EventTarget | null, root: HTMLElement, dy: number): boolean {
+  let el: HTMLElement | null = target instanceof HTMLElement ? target : null;
+  while (el && el !== root) {
+    const oy = window.getComputedStyle(el).overflowY;
+    if ((oy === "auto" || oy === "scroll") && el.scrollHeight > el.clientHeight + 2) {
+      if (dy > 0 && el.scrollTop + el.clientHeight < el.scrollHeight - 1) return true;
+      if (dy < 0 && el.scrollTop > 1) return true;
+    }
+    el = el.parentElement;
+  }
+  return false;
+}
+
+stageWrap.addEventListener(
+  "wheel",
+  (e) => {
+    if (!state.deck || state.gridOpen || state.editMode || e.ctrlKey || e.metaKey) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest("textarea, select, input")) return;
+
+    const mult = e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? 320 : 1;
+    const dx = e.deltaX * mult;
+    const dy = e.deltaY * mult;
+    const primary = Math.abs(dy) >= Math.abs(dx) ? dy : dx;
+    if (Math.abs(primary) < 0.5) return;
+    if (Math.abs(dy) >= Math.abs(dx) && hasScrollableAncestor(target, stageWrap, dy)) return;
+
+    const dir = primary > 0 ? 1 : -1;
+    const activeSlide = state.deck.slides[state.current];
+    const maxStep = activeSlide ? getSlideMaxStep(activeSlide) : 0;
+    const atStart = state.current === 0 && state.step === 0;
+    const atEnd =
+      state.current >= state.deck.slides.length - 1 && (e.shiftKey || state.step >= maxStep);
+    // At deck boundaries outside an active inertia tail, let the outer host scroll naturally
+    const now = performance.now();
+    const gap = now - wheelLastTs;
+    if (gap > WHEEL_GESTURE_GAP_MS) {
+      wheelAccum = 0;
+      wheelTriggered = false;
+      wheelPostCooldownMin = Infinity;
+    }
+    if (!wheelTriggered && ((dir < 0 && atStart) || (dir > 0 && atEnd))) {
+      return;
+    }
+
+    e.preventDefault();
+
+    const abs = Math.abs(primary);
+    if (wheelTriggered) {
+      wheelLastTs = now;
+      if (now < wheelLockedUntil) return;
+      const isDirectionFlip = dir !== wheelLastDir && abs >= 12;
+      const isFreshFlick =
+        wheelPostCooldownMin !== Infinity &&
+        abs >= 24 &&
+        abs > wheelPostCooldownMin * 2.5 + 12;
+      if (isDirectionFlip || isFreshFlick) {
+        wheelTriggered = false;
+        wheelAccum = 0;
+        wheelPostCooldownMin = Infinity;
+      } else {
+        wheelPostCooldownMin = Math.min(wheelPostCooldownMin, abs);
+        return;
+      }
+    }
+
+    wheelLastTs = now;
+    if (now < wheelLockedUntil) return;
+
+    if (wheelAccum !== 0 && Math.sign(wheelAccum) !== dir) {
+      wheelAccum = 0;
+    }
+    wheelAccum += primary;
+
+    if (Math.abs(wheelAccum) >= WHEEL_THRESHOLD) {
+      wheelAccum = 0;
+      wheelTriggered = true;
+      wheelLastDir = dir;
+      wheelLockedUntil = now + WHEEL_COOLDOWN_MS;
+      wheelPostCooldownMin = Infinity;
+      advance(dir, e.shiftKey);
+    }
+  },
+  { passive: false },
+);
 
 if (typeof ResizeObserver !== "undefined") {
   new ResizeObserver(() => {

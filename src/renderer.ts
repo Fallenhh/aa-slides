@@ -2701,7 +2701,7 @@ export function exportStandaloneHtml(deck: DeckRecord): string {
         </div>
       </div>
       <div class="status-hint">
-        <span class="hint-desktop">←/→ · G grid · P present</span>
+        <span class="hint-desktop">←/→ · Scroll · G grid · P present</span>
         <span class="hint-touch">Tap next · Swipe → prev</span>
       </div>
     </footer>
@@ -3303,6 +3303,91 @@ export function exportStandaloneHtml(deck: DeckRecord): string {
         stageBox.classList.remove("is-swiping");
         stageBox.style.transform = "";
       }, { passive: true });
+
+      // Mouse wheel & trackpad scroll navigation (momentum-aware so trackpad inertia never double-skips)
+      const WHEEL_THRESHOLD = 40;
+      const WHEEL_COOLDOWN_MS = 240;
+      const WHEEL_GESTURE_GAP_MS = 130;
+      let wheelAccum = 0;
+      let wheelLastTs = 0;
+      let wheelLockedUntil = 0;
+      let wheelTriggered = false;
+      let wheelLastDir = 0;
+      let wheelPostCooldownMin = Infinity;
+
+      function hasScrollableAncestor(target, root, dy) {
+        let el = target instanceof Element ? target : null;
+        while (el && el !== root) {
+          const oy = window.getComputedStyle(el).overflowY;
+          if ((oy === "auto" || oy === "scroll") && el.scrollHeight > el.clientHeight + 2) {
+            if (dy > 0 && el.scrollTop + el.clientHeight < el.scrollHeight - 1) return true;
+            if (dy < 0 && el.scrollTop > 1) return true;
+          }
+          el = el.parentElement;
+        }
+        return false;
+      }
+
+      stageWrap.addEventListener("wheel", (e) => {
+        if (gridOpen || e.ctrlKey || e.metaKey) return;
+        const target = e.target;
+        if (target && target.closest && target.closest("textarea, select, input")) return;
+
+        const mult = e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? 320 : 1;
+        const dx = e.deltaX * mult;
+        const dy = e.deltaY * mult;
+        const primary = Math.abs(dy) >= Math.abs(dx) ? dy : dx;
+        if (Math.abs(primary) < 0.5) return;
+        if (Math.abs(dy) >= Math.abs(dx) && hasScrollableAncestor(target, stageWrap, dy)) return;
+
+        e.preventDefault();
+
+        const now = performance.now();
+        const gap = now - wheelLastTs;
+        const dir = primary > 0 ? 1 : -1;
+        const abs = Math.abs(primary);
+
+        if (gap > WHEEL_GESTURE_GAP_MS) {
+          wheelAccum = 0;
+          wheelTriggered = false;
+          wheelPostCooldownMin = Infinity;
+        }
+
+        if (wheelTriggered) {
+          wheelLastTs = now;
+          if (now < wheelLockedUntil) return;
+          const isDirectionFlip = dir !== wheelLastDir && abs >= 12;
+          const isFreshFlick =
+            wheelPostCooldownMin !== Infinity &&
+            abs >= 24 &&
+            abs > wheelPostCooldownMin * 2.5 + 12;
+          if (isDirectionFlip || isFreshFlick) {
+            wheelTriggered = false;
+            wheelAccum = 0;
+            wheelPostCooldownMin = Infinity;
+          } else {
+            wheelPostCooldownMin = Math.min(wheelPostCooldownMin, abs);
+            return;
+          }
+        }
+
+        wheelLastTs = now;
+        if (now < wheelLockedUntil) return;
+
+        if (wheelAccum !== 0 && Math.sign(wheelAccum) !== dir) {
+          wheelAccum = 0;
+        }
+        wheelAccum += primary;
+
+        if (Math.abs(wheelAccum) >= WHEEL_THRESHOLD) {
+          wheelAccum = 0;
+          wheelTriggered = true;
+          wheelLastDir = dir;
+          wheelLockedUntil = now + WHEEL_COOLDOWN_MS;
+          wheelPostCooldownMin = Infinity;
+          advance(dir, e.shiftKey);
+        }
+      }, { passive: false });
 
       if (typeof ResizeObserver !== "undefined") {
         new ResizeObserver(() => {
