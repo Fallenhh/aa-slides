@@ -6,7 +6,8 @@
   "description": "Antigravity MCP App plugin for philosophy-driven 16:9 slide decks with pluggable export and publish adapters.",
   "scripts": {
     "build": "node scripts/build.mjs",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "smoke": "node scripts/smoke.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/ext-apps": "^1.7.5",
